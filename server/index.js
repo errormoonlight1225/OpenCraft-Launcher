@@ -19,6 +19,9 @@
  *   OCN_RELAY_KBPS       per-stream relay limit in KiB/s (default 0 = unlimited)
  *   OCN_TRUST_PROXY=1    use X-Forwarded-For for the observed address
  *
+ * UDP on the same port answers STUN Binding requests (used for P2P hole
+ * punching). Open the port for UDP as well as TCP.
+ *
  * PROTOCOL (client → server)
  *   hello        { v, nick, client }                      → welcome { id, nick, addr, server, motd, history }
  *   ping         {}                                       → pong
@@ -359,8 +362,38 @@ const heartbeat = setInterval(() => {
 }, 30000);
 heartbeat.unref();
 
+// Minimal STUN (RFC 5389 Binding) responder on the same port over UDP, so
+// launchers can learn their public UDP mapping for P2P hole punching even
+// where public STUN servers are blocked.
+const dgram = require('dgram');
+const MAGIC = 0x2112a442;
+function stunResponse(msg, rinfo) {
+  if (msg.length < 20 || msg.readUInt16BE(0) !== 0x0001 || msg.readUInt32BE(4) !== MAGIC) return null;
+  if (rinfo.family !== 'IPv4' && rinfo.family !== 4) return null;
+  const res = Buffer.alloc(32);
+  res.writeUInt16BE(0x0101, 0);
+  res.writeUInt16BE(12, 2);
+  res.writeUInt32BE(MAGIC, 4);
+  msg.copy(res, 8, 8, 20);
+  res.writeUInt16BE(0x0020, 20); // XOR-MAPPED-ADDRESS
+  res.writeUInt16BE(8, 22);
+  res.writeUInt8(0, 24);
+  res.writeUInt8(1, 25);
+  res.writeUInt16BE(rinfo.port ^ (MAGIC >>> 16), 26);
+  const ip = rinfo.address.split('.').map(Number);
+  res.writeUInt32BE((((ip[0] << 24) | (ip[1] << 16) | (ip[2] << 8) | ip[3]) ^ MAGIC) >>> 0, 28);
+  return res;
+}
+const stun = dgram.createSocket('udp4');
+stun.on('message', (msg, rinfo) => {
+  const res = stunResponse(msg, rinfo);
+  if (res) stun.send(res, rinfo.port, rinfo.address);
+});
+stun.on('error', (e) => console.warn('[ocn] STUN disabled:', e.message));
+
 if (require.main === module) {
   server.listen(PORT, HOST, () => console.log(`[ocn] ${NAME} listening on ${HOST}:${PORT}`));
+  stun.bind(PORT, HOST.includes(':') ? '0.0.0.0' : HOST, () => console.log(`[ocn] STUN on udp ${PORT}`));
 }
 
-module.exports = { server, clients, rooms, relays };
+module.exports = { server, clients, rooms, relays, stunResponse };

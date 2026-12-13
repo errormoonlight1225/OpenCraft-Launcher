@@ -5,6 +5,7 @@
 mod cli;
 mod core;
 mod network;
+mod p2p;
 mod plugins;
 mod ui;
 

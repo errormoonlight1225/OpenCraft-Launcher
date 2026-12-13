@@ -26,6 +26,16 @@ Windows · macOS 10.12+ · Linux　|　x64 · arm64
 
 每种布局都有浅色 / 深色 / 跟随系统模式，可以自选主题色和背景图，插件还能注册新的主题。
 
+Prism 布局有自己的「用户界面」设置，和 Prism Launcher 一样分三部分：
+
+- **主题**：系统 / Fusion / Dark / Bright，以及数据目录 `themes/` 里的自定义主题。自定义主题的 `theme.json` 与 Prism Launcher 格式相同（`name` + `colors` 里的 Qt 调色板角色），现有的 Prism 配色主题可以直接放进来用
+- **图标**：彩色、粗线、填充、扁平细线、单色浅色 / 深色
+- **猫猫**：实例列表右下角的背景图，可调透明度。放图片到 `catpacks/`，或放含 `catpack.json` 的文件夹（支持按日期切换的变体）
+
+| Prism · Dark + 猫猫 | Prism · 自定义 theme.json |
+| --- | --- |
+| ![](docs/screenshots/prism-dark-cat.png) | ![](docs/screenshots/prism-custom.png) |
+
 **游戏**
 
 - 下载任意正式版 / 快照 / 远古版本，**内置** Fabric、Quilt、Forge、NeoForge 安装（不需要插件）
@@ -43,7 +53,8 @@ Windows · macOS 10.12+ · Linux　|　x64 · arm64
 
 **OpenCraft 联机**
 
-- P2P 直连优先，连不上自动走中继；房间码 + 密码；大厅和房间聊天
+- **真正的点对点**：先试局域网 / 公网直连，再用 STUN + UDP 打洞穿透 NAT（QUIC 加密隧道，证书指纹校验），都不通才走中继。界面上会显示「P2P 直连」「P2P 打洞」或「中继」和延迟
+- 房间码 + 密码；大厅和房间聊天
 - 自动发现「对局域网开放」的世界，也可以给专用服务器开房间
 - 默认关闭。不开启时不会连接任何服务器，也不需要登录；第一次开启时需要同意[用户协议](docs/OPENCRAFT_NETWORK_TERMS.md)
 - 服务器程序在 [`server/`](server)，单文件 Node.js，可以自己部署

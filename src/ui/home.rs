@@ -348,6 +348,20 @@ fn prism(app: &mut App, ui: &mut Ui) {
     let bar = Rect::from_min_max(egui::pos2(view.right(), news.bottom()), full.max);
     ui.painter().rect_filled(view.shrink(4.0), 2.0, t.panel);
     ui.painter().rect_stroke(view.shrink(4.0), 2.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+    // background cat, bottom-right of the instance view (Prism's "cat")
+    let pc = config::get().prism;
+    if let Some(path) = super::prism::cat_image(&pc.cat) {
+        let area = view.shrink(5.0);
+        let img = egui::Image::new(format!("file://{}", path.display()));
+        if let Ok(egui::load::TexturePoll::Ready { texture }) = img.load_for_size(ui.ctx(), area.size()) {
+            let s = texture.size;
+            let scale = (area.width() / s.x).min(area.height() / s.y).min(1.0);
+            let size = s * scale;
+            let r = Rect::from_min_size(area.max - size, size);
+            let a = (pc.cat_opacity as f32 * 2.55).round() as u8;
+            ui.painter().image(texture.id, r, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::from_white_alpha(a));
+        }
+    }
 
     // instance view, grouped
     let list = app.home.list.clone();

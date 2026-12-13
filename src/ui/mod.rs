@@ -7,6 +7,7 @@ mod instances;
 mod more;
 mod netpage;
 mod plugins;
+pub mod prism;
 mod settings;
 pub mod theme;
 pub mod widgets;
@@ -96,7 +97,8 @@ pub struct App {
     pub prank: Prank,
     pub tip: usize,
     bg_tex: Option<(String, egui::TextureHandle)>,
-    last_theme_key: String,
+    pub(crate) last_theme_key: String,
+    icon_key: String,
     pub confirm: Option<(String, String, Box<dyn FnOnce(&mut App) + Send>)>,
     pub frame_time: f64,
 }
@@ -143,7 +145,8 @@ impl App {
         let c2 = ctx.clone();
         core::set_repaint(move || c2.request_repaint());
         egui_extras::install_image_loaders(&ctx);
-        theme::install_fonts(&ctx);
+        let icon_key = Self::wanted_icons();
+        theme::install_fonts(&ctx, prism::icon_variant(&icon_key));
         let system_dark = theme::system_dark();
         let theme = Theme::current(system_dark);
         theme.apply(&ctx);
@@ -180,6 +183,7 @@ impl App {
             tip,
             bg_tex: None,
             last_theme_key: String::new(),
+            icon_key,
             confirm: None,
             frame_time: 0.0,
         }
@@ -204,9 +208,24 @@ impl App {
         self.confirm = Some((title.into(), text.into(), Box::new(f)));
     }
 
-    fn refresh_theme(&mut self, ctx: &egui::Context) {
+    /// Icon font weight: Prism has an icon-theme setting, other layouts use Regular.
+    fn wanted_icons() -> String {
         let c = config::get();
-        let key = format!("{}|{}|{}|{:?}|{}|{}|{}", c.layout, c.theme, c.mode, c.accent, c.background, crate::plugins::themes().len(), self.system_dark);
+        if Layout::from_id(&c.layout) == Layout::Prism {
+            c.prism.icons.clone()
+        } else {
+            "regular".into()
+        }
+    }
+
+    fn refresh_theme(&mut self, ctx: &egui::Context) {
+        let v = Self::wanted_icons();
+        if v != self.icon_key {
+            theme::install_fonts(ctx, prism::icon_variant(&v));
+            self.icon_key = v;
+        }
+        let c = config::get();
+        let key = format!("{}|{}|{}|{:?}|{}|{}|{}|{}", c.layout, c.theme, c.mode, c.accent, c.background, crate::plugins::themes().len(), self.system_dark, c.prism.theme);
         if key != self.last_theme_key {
             self.last_theme_key = key;
             self.theme = Theme::current(self.system_dark);
@@ -626,6 +645,7 @@ impl App {
         ui.painter().hline(tb.x_range(), tb.bottom() - 0.5, Stroke::new(1.0, t.border));
         let mut tbu = ui.new_child(egui::UiBuilder::new().max_rect(tb.shrink2(Vec2::new(6.0, 4.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
         tbu.spacing_mut().item_spacing.x = 2.0;
+        let icons = config::get().prism.icons.clone();
         let tool = |ui: &mut Ui, icon: &str, color: Color32, label: &str, on: bool| -> bool {
             let galley_w = ui.fonts_mut(|f| f.layout_no_wrap(label.to_string(), FontId::proportional(13.0), t.text).size().x);
             let (r, resp) = ui.allocate_exact_size(Vec2::new(galley_w + 34.0, 30.0), Sense::click());
@@ -636,7 +656,7 @@ impl App {
                 ui.painter().rect_filled(r, 3.0, t.hover);
                 ui.painter().rect_stroke(r, 3.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
             }
-            ui.painter().text(r.left_center() + Vec2::new(16.0, 0.0), Align2::CENTER_CENTER, icon, FontId::proportional(17.0), color);
+            ui.painter().text(r.left_center() + Vec2::new(16.0, 0.0), Align2::CENTER_CENTER, icon, FontId::proportional(17.0), prism::icon_color(&icons, color, &t));
             ui.painter().text(r.left_center() + Vec2::new(28.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.0), t.text);
             resp.clicked()
         };

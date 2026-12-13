@@ -74,6 +74,10 @@ pub struct Theme {
     pub success: Color32,
     pub warn: Color32,
     pub background_image: Option<String>,
+    /// Qt button colour (Prism themes); None = derived.
+    pub button: Option<Color32>,
+    /// Qt link colour (Prism themes); None = accent.
+    pub link: Option<Color32>,
 }
 
 pub fn hex(s: &str) -> Option<Color32> {
@@ -142,7 +146,12 @@ impl Theme {
         if let Some(d) = plugin_theme.as_ref().and_then(|t| t.dark) {
             dark = d;
         }
-        let mut t = Theme::preset(layout, dark);
+        let mut t = if layout == Layout::Prism && plugin_theme.is_none() {
+            // Prism has its own theme setting (System / Fusion / Dark / Bright / custom).
+            super::prism::theme_from(super::prism::palette(&c.prism, system_dark))
+        } else {
+            Theme::preset(layout, dark)
+        };
         if let Some(a) = c.accent.as_deref().and_then(hex) {
             t.set_accent(a);
         }
@@ -209,6 +218,8 @@ impl Theme {
                 success: rgb(0x2f, 0xa8, 0x5a),
                 warn: rgb(0xe6, 0x9b, 0x1e),
                 background_image: None,
+                button: None,
+                link: None,
             },
             (Layout::Pcl, true) => Theme {
                 layout,
@@ -230,6 +241,8 @@ impl Theme {
                 success: rgb(0x4c, 0xc3, 0x78),
                 warn: rgb(0xf0, 0xb2, 0x45),
                 background_image: None,
+                button: None,
+                link: None,
             },
             (Layout::Hmcl, false) => Theme {
                 layout,
@@ -251,6 +264,8 @@ impl Theme {
                 success: rgb(0x43, 0xa0, 0x47),
                 warn: rgb(0xfb, 0x8c, 0x00),
                 background_image: None,
+                button: None,
+                link: None,
             },
             (Layout::Hmcl, true) => Theme {
                 layout,
@@ -272,6 +287,8 @@ impl Theme {
                 success: rgb(0x66, 0xbb, 0x6a),
                 warn: rgb(0xff, 0xa7, 0x26),
                 background_image: None,
+                button: None,
+                link: None,
             },
             (Layout::Prism, true) => Theme {
                 layout,
@@ -293,6 +310,8 @@ impl Theme {
                 success: rgb(0x27, 0xae, 0x60),
                 warn: rgb(0xf6, 0x74, 0x00),
                 background_image: None,
+                button: None,
+                link: None,
             },
             (Layout::Prism, false) => Theme {
                 layout,
@@ -314,6 +333,8 @@ impl Theme {
                 success: rgb(0x27, 0xae, 0x60),
                 warn: rgb(0xf6, 0x74, 0x00),
                 background_image: None,
+                button: None,
+                link: None,
             },
             (Layout::Baka, true) => Theme {
                 layout,
@@ -335,6 +356,8 @@ impl Theme {
                 success: rgb(0x60, 0xa9, 0x17),
                 warn: rgb(0xf0, 0xa3, 0x0a),
                 background_image: None,
+                button: None,
+                link: None,
             },
             (Layout::Baka, false) => Theme {
                 layout,
@@ -356,6 +379,8 @@ impl Theme {
                 success: rgb(0x60, 0xa9, 0x17),
                 warn: rgb(0xf0, 0xa3, 0x0a),
                 background_image: None,
+                button: None,
+                link: None,
             },
         }
     }
@@ -372,8 +397,9 @@ impl Theme {
         v.extreme_bg_color = if self.dark { mix(self.bg, Color32::BLACK, 0.25) } else { Color32::WHITE };
         v.faint_bg_color = mix(self.panel, self.accent, 0.04);
         v.selection.bg_fill = self.accent;
+        v.slider_trailing_fill = true;
         v.selection.stroke = Stroke::new(1.0, self.accent_text);
-        v.hyperlink_color = self.accent;
+        v.hyperlink_color = self.link.unwrap_or(self.accent);
         v.window_shadow = egui::epaint::Shadow { offset: [0, 6], blur: 24, spread: 0, color: Color32::from_black_alpha(if self.dark { 120 } else { 40 }) };
         v.popup_shadow = egui::epaint::Shadow { offset: [0, 3], blur: 12, spread: 0, color: Color32::from_black_alpha(if self.dark { 100 } else { 30 }) };
         let input_bg = match self.layout {
@@ -389,7 +415,7 @@ impl Theme {
         w.noninteractive.corner_radius = r;
         w.inactive.bg_fill = input_bg;
         w.inactive.weak_bg_fill = match self.layout {
-            Layout::Prism => if self.dark { Color32::from_rgb(0x3b, 0x40, 0x45) } else { Color32::from_rgb(0xf6, 0xf7, 0xf7) },
+            Layout::Prism => self.button.unwrap_or(if self.dark { Color32::from_rgb(0x3b, 0x40, 0x45) } else { Color32::from_rgb(0xf6, 0xf7, 0xf7) }),
             _ => mix(if self.dark { self.panel } else { Color32::WHITE }, self.accent, if self.dark { 0.10 } else { 0.08 }),
         };
         w.inactive.bg_stroke = match self.layout {
@@ -435,9 +461,9 @@ impl Theme {
 }
 
 /// Load fonts: egui defaults + a system CJK font + Phosphor icons.
-pub fn install_fonts(ctx: &egui::Context) {
+pub fn install_fonts(ctx: &egui::Context, icons: egui_phosphor::Variant) {
     let mut fonts = FontDefinitions::default();
-    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    egui_phosphor::add_to_fonts(&mut fonts, icons);
     let candidates: &[(&str, u32)] = if cfg!(windows) {
         &[(r"C:\Windows\Fonts\msyh.ttc", 0), (r"C:\Windows\Fonts\msyh.ttf", 0), (r"C:\Windows\Fonts\simhei.ttf", 0), (r"C:\Windows\Fonts\simsun.ttc", 0)]
     } else if cfg!(target_os = "macos") {

@@ -191,6 +191,7 @@ fn appearance(app: &mut App, ui: &mut Ui) {
     let t = app.theme.clone();
     let mut c = config::get();
     let before = serde_json::to_string(&c).unwrap();
+    let mut reload = false;
     super::scroll_page(ui, "set-look", |ui| {
         section(ui, &t, "界面布局", |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -210,21 +211,78 @@ fn appearance(app: &mut App, ui: &mut Ui) {
                     for pt in &pts {
                         let on = c.theme == pt.id;
                         let accent = pt.accent.as_deref().and_then(theme::hex).unwrap_or(t.accent);
-                        if layout_preview(ui, Layout::from_id(&pt.layout), pt.dark.unwrap_or(t.dark), on, accent).on_hover_text(format!("{}（来自插件 {}）", pt.name, pt.plugin)).clicked() {
-                            c.theme = pt.id.clone();
-                            c.layout = pt.layout.clone();
-                        }
-                        ui.label(&pt.name);
+                        ui.vertical(|ui| {
+                            if layout_preview(ui, Layout::from_id(&pt.layout), pt.dark.unwrap_or(t.dark), on, accent).on_hover_text(format!("{}（来自插件 {}）", pt.name, pt.plugin)).clicked() {
+                                c.theme = pt.id.clone();
+                                c.layout = pt.layout.clone();
+                            }
+                            ui.label(RichText::new(&pt.name).color(if on { t.accent } else { t.text }));
+                        });
                     }
                 });
             });
         }
-        section(ui, &t, "颜色", |ui| {
-            form_row(ui, "外观", |ui| {
-                for (k, l) in [("light", "浅色"), ("dark", "深色"), ("auto", "跟随系统")] {
-                    ui.radio_value(&mut c.mode, k.to_string(), l);
-                }
+        let prism_ui = c.layout == "prism" && !pts.iter().any(|x| x.id == c.theme);
+        if prism_ui {
+            // Prism: Settings → Launcher → User Interface
+            section(ui, &t, "用户界面（Prism）", |ui| {
+                let list = super::prism::themes();
+                let cur = list.iter().find(|e| e.id == c.prism.theme).map(|e| e.name.clone()).unwrap_or_else(|| c.prism.theme.clone());
+                form_row(ui, "主题", |ui| {
+                    egui::ComboBox::from_id_salt("prism-theme").width(220.0).selected_text(cur).show_ui(ui, |ui| {
+                        for e in &list {
+                            ui.selectable_value(&mut c.prism.theme, e.id.clone(), &e.name).on_hover_text(&e.tooltip);
+                        }
+                    });
+                });
+                let cur = super::prism::ICON_THEMES.iter().find(|(k, _)| *k == c.prism.icons).map(|(_, n)| *n).unwrap_or("彩色");
+                form_row(ui, "图标", |ui| {
+                    egui::ComboBox::from_id_salt("prism-icons").width(220.0).selected_text(cur).show_ui(ui, |ui| {
+                        for (k, n) in super::prism::ICON_THEMES {
+                            ui.selectable_value(&mut c.prism.icons, k.to_string(), n);
+                        }
+                    });
+                });
+                let cats = super::prism::catpacks();
+                let cur = if c.prism.cat.is_empty() { "无".to_string() } else { cats.iter().find(|(k, _)| *k == c.prism.cat).map(|(_, n)| n.clone()).unwrap_or_else(|| c.prism.cat.clone()) };
+                form_row(ui, "猫猫", |ui| {
+                    egui::ComboBox::from_id_salt("prism-cat").width(220.0).selected_text(cur).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut c.prism.cat, String::new(), "无");
+                        for (k, n) in &cats {
+                            ui.selectable_value(&mut c.prism.cat, k.clone(), n);
+                        }
+                    });
+                });
+                form_row(ui, "猫猫透明度", |ui| {
+                    ui.spacing_mut().slider_width = 220.0;
+                    ui.add_enabled(!c.prism.cat.is_empty(), egui::Slider::new(&mut c.prism.cat_opacity, 0..=100).suffix("%"));
+                });
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button(format!("{}  打开主题文件夹", ph::FOLDER_OPEN)).clicked() {
+                        let d = core::paths::themes();
+                        let _ = std::fs::create_dir_all(&d);
+                        core::paths::open_path(&d);
+                    }
+                    if ui.button(format!("{}  打开猫猫包文件夹", ph::FOLDER_OPEN)).clicked() {
+                        let d = core::paths::catpacks();
+                        let _ = std::fs::create_dir_all(&d);
+                        core::paths::open_path(&d);
+                    }
+                    if ui.button(format!("{}  重新加载", ph::ARROWS_CLOCKWISE)).clicked() {
+                        reload = true;
+                    }
+                });
+                ui.label(RichText::new("自定义主题：在主题文件夹里放一个含 theme.json 的文件夹（与 Prism Launcher 的格式相同）。猫猫包：放图片，或含 catpack.json 的文件夹。").small().color(t.weak));
             });
+        }
+        section(ui, &t, "颜色", |ui| {
+            if !prism_ui {
+                form_row(ui, "外观", |ui| {
+                    for (k, l) in [("light", "浅色"), ("dark", "深色"), ("auto", "跟随系统")] {
+                        ui.radio_value(&mut c.mode, k.to_string(), l);
+                    }
+                });
+            }
             form_row(ui, "主题色", |ui| {
                 ui.horizontal_wrapped(|ui| {
                     let (r, resp) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
@@ -261,6 +319,9 @@ fn appearance(app: &mut App, ui: &mut Ui) {
             ui.checkbox(&mut c.tips, "显示「你知道吗」");
         });
     });
+    if reload {
+        app.last_theme_key.clear();
+    }
     if serde_json::to_string(&c).unwrap() != before {
         config::update(|x| *x = c);
     }

@@ -122,8 +122,15 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                         }
                     } else {
                         match (&s.link, s.local_port) {
+                            (Some(l), Some(_)) if l.as_str() == "正在打洞…" => spinner_label(ui, "正在 P2P 打洞…"),
                             (Some(l), Some(p)) => {
-                                ui.label(RichText::new(format!("{}  已连接（{l}）", ph::CHECK_CIRCLE)).color(t.success));
+                                let (icon, color, hint) = if l.starts_with("P2P") {
+                                    (ph::CHECK_CIRCLE, t.success, "点对点连接，数据不经过服务器")
+                                } else {
+                                    (ph::CLOUD_ARROW_UP, t.warn, "无法建立点对点连接（双方 NAT 都较严格），数据经过中继服务器转发")
+                                };
+                                ui.label(RichText::new(format!("{icon}  已连接 · {l}")).color(color));
+                                ui.label(weak(&t, hint));
                                 ui.label(format!("在游戏的「多人游戏」中会出现局域网世界；也可以直接添加服务器 127.0.0.1:{p}"));
                             }
                             _ => spinner_label(ui, "正在与房主建立连接…"),

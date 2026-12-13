@@ -78,6 +78,14 @@ pub fn assets() -> PathBuf {
 pub fn runtimes() -> PathBuf {
     data().join("runtime")
 }
+/// Prism layout: custom themes (Prism-compatible theme.json folders).
+pub fn themes() -> PathBuf {
+    data().join("themes")
+}
+/// Prism layout: background cat packs.
+pub fn catpacks() -> PathBuf {
+    data().join("catpacks")
+}
 pub fn plugins() -> PathBuf {
     data().join("plugins")
 }

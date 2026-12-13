@@ -42,10 +42,32 @@ pub struct Config {
     pub plugin_sources: Vec<String>,
     pub disabled_plugins: Vec<String>,
     pub network: NetworkConfig,
+    /// Prism layout: theme / icon theme / background cat (like Prism's
+    /// Settings → Launcher → User Interface).
+    pub prism: PrismConfig,
     pub tips: bool,
     pub background: String,
     pub dont_click_count: u32,
     pub version_isolation: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PrismConfig {
+    /// system | fusion | dark | bright | custom:<folder in themes/>
+    pub theme: String,
+    /// colored | bold | fill | flat | light | dark
+    pub icons: String,
+    /// "" (none) or the name of an image / folder in catpacks/
+    pub cat: String,
+    /// 0-100
+    pub cat_opacity: u8,
+}
+
+impl Default for PrismConfig {
+    fn default() -> Self {
+        Self { theme: "system".into(), icons: "colored".into(), cat: String::new(), cat_opacity: 100 }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -93,6 +115,7 @@ impl Default for Config {
             plugin_sources: vec![OFFICIAL_SOURCE.into()],
             disabled_plugins: vec![],
             network: NetworkConfig::default(),
+            prism: PrismConfig::default(),
             tips: true,
             background: String::new(),
             dont_click_count: 0,

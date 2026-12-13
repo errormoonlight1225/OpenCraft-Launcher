@@ -62,12 +62,17 @@ struct Host {
     secret: String,
     tunnel_port: u16,
     alive: Arc<AtomicBool>,
+    /// Hole-punched QUIC endpoints, one per guest.
+    p2p: Arc<Mutex<HashMap<String, crate::p2p::HostSession>>>,
 }
 
 struct Guest {
     host_id: String,
     secret: String,
     direct: Mutex<Option<SocketAddr>>,
+    quic: Mutex<Option<Arc<crate::p2p::GuestLink>>>,
+    /// True while UDP hole punching is still in progress.
+    punching: AtomicBool,
     alive: Arc<AtomicBool>,
     req: AtomicU64,
 }
@@ -109,6 +114,13 @@ fn relay_url(sid: &str, key: &str) -> Result<String, String> {
     let s = server_url()?;
     let base = s.trim_end_matches('/').trim_end_matches("/ws");
     Ok(format!("{base}/relay/{sid}?k={}", crate::core::net::url_encode(key)))
+}
+
+/// The OpenCraft server also answers STUN on its port (UDP).
+fn stun_extra() -> Option<String> {
+    let u = url::Url::parse(&server_url().ok()?).ok()?;
+    let port = u.port_or_known_default()?;
+    Some(format!("{}:{port}", u.host_str()?))
 }
 
 fn nick() -> String {
@@ -294,10 +306,14 @@ fn on_message(m: Value) {
             n.state.lock().unwrap().room = Some(m["room"].clone());
             toast(format!("{} 加入了房间", m["peer"]["nick"].as_str().unwrap_or("?")), ToastKind::Info);
             if let Some(id) = m["peer"]["id"].as_str() {
-                offer_to(id);
+                let id = id.to_string();
+                std::thread::spawn(move || offer_to(&id));
             }
         }
         "room:peer-left" => {
+            if let (Some(h), Some(pid)) = (n.host.lock().unwrap().as_ref(), m["peer"]["id"].as_str()) {
+                h.p2p.lock().unwrap().remove(pid);
+            }
             let mut s = n.state.lock().unwrap();
             let pid = m["peer"]["id"].clone();
             if let Some(Value::Array(mem)) = s.room.as_mut().and_then(|r| r.get_mut("members")) {
@@ -315,6 +331,16 @@ fn on_message(m: Value) {
         }
         "room:list" => n.state.lock().unwrap().rooms = m["rooms"].as_array().cloned().unwrap_or_default(),
         "signal" => {
+            if m["data"]["kind"] == "answer" {
+                // A guest sent its UDP candidates: start punching towards it.
+                let from = m["from"]["id"].as_str().unwrap_or("");
+                let udp: Vec<String> = m["data"]["udp"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+                if let Some(h) = n.host.lock().unwrap().as_ref() {
+                    if let Some(sess) = h.p2p.lock().unwrap().get(from) {
+                        sess.punch_to(&udp);
+                    }
+                }
+            }
             if m["data"]["kind"] == "offer" && n.state.lock().unwrap().role.as_deref() == Some("guest") {
                 let from = m["from"]["id"].as_str().unwrap_or("").to_string();
                 let data = m["data"].clone();
@@ -555,15 +581,26 @@ pub fn host_room(name: &str, port: u16, mc: &str, public: bool, password: &str) 
     let secret = format!("{:048x}", rand::random::<u128>() ^ (rand::random::<u128>() << 3));
     let alive = Arc::new(AtomicBool::new(true));
     let tunnel_port = start_tunnel(port, secret.clone(), alive.clone()).map_err(|e| e.to_string())?;
-    *net().host.lock().unwrap() = Some(Host { port, secret, tunnel_port, alive });
+    *net().host.lock().unwrap() = Some(Host { port, secret, tunnel_port, alive, p2p: Arc::new(Mutex::new(HashMap::new())) });
     send(json!({"t": "room:create", "name": name, "mc": mc, "public": public, "password": if password.is_empty() { Value::Null } else { json!(password) }}))
 }
 
 fn offer_to(peer: &str) {
-    let h = net().host.lock().unwrap();
-    if let Some(h) = h.as_ref() {
-        let _ = send(json!({"t": "signal", "to": peer, "data": {"kind": "offer", "secret": h.secret, "candidates": candidates(h.tunnel_port)}}));
+    let Some((secret, tunnel_port, port, alive, sessions)) = net().host.lock().unwrap().as_ref().map(|h| (h.secret.clone(), h.tunnel_port, h.port, h.alive.clone(), h.p2p.clone())) else {
+        return;
+    };
+    let mut data = json!({"kind": "offer", "secret": secret, "candidates": candidates(tunnel_port)});
+    if !config::get().network.force_relay {
+        match crate::p2p::HostSession::start(secret.clone(), port, stun_extra().as_deref(), alive) {
+            Ok(sess) => {
+                data["udp"] = json!(sess.candidates);
+                data["fp"] = json!(sess.fingerprint);
+                sessions.lock().unwrap().insert(peer.to_string(), sess);
+            }
+            Err(e) => log::warn!("p2p: host session failed: {e}"),
+        }
     }
+    let _ = send(json!({"t": "signal", "to": peer, "data": data}));
 }
 
 /// Bridge a relay WebSocket and a TCP socket.
@@ -682,12 +719,52 @@ fn start_guest(host_id: String, offer: Value) {
     teardown_guest();
     let secret = offer["secret"].as_str().unwrap_or("").to_string();
     let alive = Arc::new(AtomicBool::new(true));
-    let guest = Arc::new(Guest { host_id, secret: secret.clone(), direct: Mutex::new(None), alive: alive.clone(), req: AtomicU64::new(0) });
+    let guest = Arc::new(Guest {
+        host_id: host_id.clone(),
+        secret: secret.clone(),
+        direct: Mutex::new(None),
+        quic: Mutex::new(None),
+        punching: AtomicBool::new(false),
+        alive: alive.clone(),
+        req: AtomicU64::new(0),
+    });
     *net().guest.lock().unwrap() = Some(guest.clone());
     net().state.lock().unwrap().link = Some("connecting".into());
     repaint();
 
-    if !config::get().network.force_relay {
+    let force_relay = config::get().network.force_relay;
+    // UDP hole punching runs alongside the direct TCP probes.
+    if !force_relay && offer["udp"].is_array() {
+        guest.punching.store(true, Ordering::SeqCst);
+        let g = guest.clone();
+        let offer = offer.clone();
+        std::thread::spawn(move || {
+            let udp: Vec<String> = offer["udp"].as_array().unwrap().iter().filter_map(|x| x.as_str().map(String::from)).collect();
+            let r = crate::p2p::guest_prepare(stun_extra().as_deref(), &udp).map_err(|e| e.to_string()).and_then(|(sock, mine)| {
+                let _ = send(json!({"t": "signal", "to": g.host_id, "data": {"kind": "answer", "udp": mine}}));
+                crate::p2p::guest_connect(sock, &udp, offer["fp"].as_str().unwrap_or(""), g.secret.clone())
+            });
+            match r {
+                Ok(link) => {
+                    let ms = link.rtt_ms();
+                    *g.quic.lock().unwrap() = Some(Arc::new(link));
+                    if g.direct.lock().unwrap().is_none() {
+                        net().state.lock().unwrap().link = Some(format!("P2P 打洞 · {ms} ms"));
+                    }
+                }
+                Err(e) => {
+                    log::info!("p2p: hole punching failed: {e}");
+                    let mut st = net().state.lock().unwrap();
+                    if g.direct.lock().unwrap().is_none() && st.link.as_deref() == Some("正在打洞…") {
+                        st.link = Some("中继".into());
+                    }
+                }
+            }
+            g.punching.store(false, Ordering::SeqCst);
+            repaint();
+        });
+    }
+    if !force_relay {
         let (tx, rx) = channel();
         let cands = offer["candidates"].as_array().cloned().unwrap_or_default();
         let n = cands.len();
@@ -706,7 +783,7 @@ fn start_guest(host_id: String, offer: Value) {
         for _ in 0..n {
             if let Ok(Some((a, lat))) = rx.recv_timeout(Duration::from_secs(4)) {
                 *guest.direct.lock().unwrap() = Some(a);
-                net().state.lock().unwrap().link = Some(format!("直连 · {lat} ms"));
+                net().state.lock().unwrap().link = Some(format!("P2P 直连 · {lat} ms"));
                 break;
             }
         }
@@ -715,8 +792,8 @@ fn start_guest(host_id: String, offer: Value) {
     let local_port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
     {
         let mut s = net().state.lock().unwrap();
-        if guest.direct.lock().unwrap().is_none() {
-            s.link = Some("中继".into());
+        if guest.direct.lock().unwrap().is_none() && guest.quic.lock().unwrap().is_none() {
+            s.link = Some(if guest.punching.load(Ordering::SeqCst) { "正在打洞…".into() } else { "中继".into() });
         }
         s.local_port = Some(local_port);
     }
@@ -756,11 +833,30 @@ fn open_upstream(g: Arc<Guest>, client: TcpStream) {
                 }
             }
         }
-        log::warn!("direct connection failed, falling back to relay");
+        log::warn!("direct connection failed");
         *g.direct.lock().unwrap() = None;
-        net().state.lock().unwrap().link = Some("中继".into());
         repaint();
     }
+    // Wait for an in-progress hole punch rather than jumping to the relay.
+    let t0 = Instant::now();
+    while g.punching.load(Ordering::SeqCst) && t0.elapsed() < Duration::from_secs(15) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let quic = g.quic.lock().unwrap().clone();
+    if let Some(link) = quic {
+        if link.is_open() {
+            let ms = link.rtt_ms();
+            if link.forward(client.try_clone().unwrap(), g.alive.clone()) {
+                net().state.lock().unwrap().link = Some(format!("P2P 打洞 · {ms} ms"));
+                repaint();
+                return;
+            }
+        }
+        log::warn!("p2p link lost, falling back to relay");
+        *g.quic.lock().unwrap() = None;
+    }
+    net().state.lock().unwrap().link = Some("中继".into());
+    repaint();
     let req = g.req.fetch_add(1, Ordering::SeqCst) + 1;
     let (tx, rx) = channel();
     net().relay_waiters.lock().unwrap().insert(req, tx);

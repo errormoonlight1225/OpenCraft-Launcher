@@ -14,10 +14,12 @@ PORT=7650 node index.js
 
 ```bash
 docker build -t opencraft-net server
-docker run -d -p 7650:7650 --name opencraft-net opencraft-net
+docker run -d -p 7650:7650 -p 7650:7650/udp --name opencraft-net opencraft-net
 ```
 
-然后在启动器「设置 → 联机」里把服务器地址填成 `ws://你的IP:7650/ws`。公网部署建议放在 Nginx / Caddy 后面启用 TLS（`wss://`），并设置 `OCN_TRUST_PROXY=1`。
+然后在启动器「设置 → 联机」里把服务器地址填成 `ws://你的IP:7650/ws`。
+
+联机优先走 P2P：玩家之间先尝试直连（局域网 / IPv6），再用 UDP 打洞建立 QUIC 连接，都失败时才经过本服务器中继。服务器在同一端口的 **UDP** 上提供 STUN，用来帮助打洞，所以防火墙要同时放行 TCP 和 UDP 的 7650。若前面放了 Nginx，TCP 走 Nginx，UDP 7650 仍需直接开放（不开也能用，启动器会退回公共 STUN 服务器）。公网部署建议放在 Nginx / Caddy 后面启用 TLS（`wss://`），并设置 `OCN_TRUST_PROXY=1`。
 
 Nginx 示例：
 

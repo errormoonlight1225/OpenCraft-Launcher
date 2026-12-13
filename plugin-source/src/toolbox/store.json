@@ -1,0 +1,1 @@
+{"subtitle":"清理与空间统计","tags":["tools"],"featured":true,"homepage":"https://github.com/errormoonlight1225/OpenCraft-Launcher","longDescription":"· 一键清理所有实例的日志和崩溃报告\n· 统计每个实例占用的磁盘空间\n· 快速打开截图文件夹和游戏目录\n\n清理功能也会出现在「更多 → 百宝箱」的插件操作里。","changelog":[{"version":"2.0.0","date":"2026-12-13","notes":["改写为 Lua 插件","新增实例空间统计"]}]}

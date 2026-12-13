@@ -1,0 +1,54 @@
+//! Open Craft Launcher — a Minecraft launcher with Lua plugins.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+#![allow(dead_code)]
+
+mod cli;
+mod core;
+mod network;
+mod plugins;
+mod ui;
+
+fn init_logging() {
+    struct Logger(std::sync::Mutex<Option<std::fs::File>>);
+    impl log::Log for Logger {
+        fn enabled(&self, m: &log::Metadata) -> bool {
+            m.level() <= log::Level::Info
+        }
+        fn log(&self, r: &log::Record) {
+            let skip = ["wgpu", "naga", "eframe", "egui", "winit", "sctk", "calloop", "tracing"];
+            if !self.enabled(r.metadata()) || skip.iter().any(|s| r.target().starts_with(s)) {
+                return;
+            }
+            let line = format!("[{}] [{}] {}\n", crate::core::platform::now_ms() / 1000, r.level(), r.args());
+            eprint!("{line}");
+            if let Some(f) = self.0.lock().unwrap().as_mut() {
+                use std::io::Write;
+                let _ = f.write_all(line.as_bytes());
+            }
+        }
+        fn flush(&self) {}
+    }
+    let dir = core::paths::ensure(core::paths::logs());
+    let file = std::fs::File::create(dir.join("launcher.log")).ok();
+    let _ = log::set_boxed_logger(Box::new(Logger(std::sync::Mutex::new(file))));
+    log::set_max_level(log::LevelFilter::Info);
+}
+
+fn main() {
+    if std::env::args().any(|a| a == "--version") {
+        println!("{}", core::VERSION);
+        return;
+    }
+    init_logging();
+    core::net::init_tls();
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(code) = cli::main(&args) {
+        std::process::exit(code);
+    }
+    log::info!("Open Craft Launcher {} on {}", core::VERSION, core::platform::os_display());
+    if let Err(e) = ui::run() {
+        log::error!("fatal: {e}");
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
+}

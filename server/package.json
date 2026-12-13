@@ -1,0 +1,17 @@
+{
+  "name": "opencraft-network-server",
+  "version": "1.0.0",
+  "description": "Signalling, chat and relay server for the Open Craft Launcher network service",
+  "main": "index.js",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "node index.js"
+  },
+  "engines": {
+    "node": ">=16"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

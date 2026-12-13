@@ -1,0 +1,148 @@
+{
+  "name": "Open Craft 官方源",
+  "description": "Official plugins for Open Craft Launcher",
+  "icon": "plugins/source.svg",
+  "featured": [
+    "jvm-optimizer",
+    "theme-sakura",
+    "toolbox"
+  ],
+  "plugins": [
+    {
+      "id": "hello-world",
+      "name": "Hello World",
+      "version": "1.0.0",
+      "description": "最小的插件示例：事件、通知、页面和存储，适合作为写插件的起点。",
+      "subtitle": "插件开发示例",
+      "longDescription": "一个只有几十行的示例插件，演示事件监听、通知、存储、「你知道吗」提示和自定义页面。\n\n想写自己的插件？从这个插件的源码开始，参考 docs/PLUGINS.md。",
+      "author": "Open Craft Team",
+      "homepage": "https://github.com/errormoonlight1225/OpenCraft-Launcher/blob/main/docs/PLUGINS.md",
+      "tags": [
+        "developer"
+      ],
+      "permissions": [],
+      "icon": "plugins/hello-world.svg",
+      "color": "#3fb68b",
+      "download": "plugins/hello-world-1.0.0.ocplugin",
+      "sha256": "3ad754c5e66062937732245922c3190e6dd8db41b438a5e4b2c4cb0768829327",
+      "size": 1129,
+      "changelog": [
+        {
+          "version": "1.0.0",
+          "date": "2026-12-13",
+          "notes": [
+            "首个版本"
+          ]
+        }
+      ],
+      "updated": "2026-12-13",
+      "screenshots": []
+    },
+    {
+      "id": "jvm-optimizer",
+      "name": "JVM 参数优化",
+      "version": "2.0.0",
+      "description": "按 Java 版本、内存和加载器自动调整 JVM 参数，可选 ZGC / 预分配内存。",
+      "subtitle": "让游戏更流畅",
+      "longDescription": "在每次启动前根据 Minecraft 版本、Java 版本和加载器调整 JVM 参数。\n\n· 分代 ZGC：Java 21 及以上可用，大内存下几乎没有 GC 停顿\n· 预分配内存：减少游戏过程中的卡顿\n· Forge / NeoForge 类数据共享：第二次启动明显更快\n\n所有选项都可以在插件页面里单独开关。",
+      "author": "Open Craft Team",
+      "homepage": "https://github.com/errormoonlight1225/OpenCraft-Launcher",
+      "tags": [
+        "performance"
+      ],
+      "permissions": [
+        "launch"
+      ],
+      "icon": "plugins/jvm-optimizer.svg",
+      "color": "#e8743b",
+      "download": "plugins/jvm-optimizer-2.0.0.ocplugin",
+      "sha256": "4d60b420bd382f049c4d5854541f73423f7afe0d48d75af0683037179680f206",
+      "size": 1802,
+      "changelog": [
+        {
+          "version": "2.0.0",
+          "date": "2026-12-13",
+          "notes": [
+            "改写为 Lua 插件，适配 Rust 版启动器",
+            "新增分代 ZGC 和类数据共享选项"
+          ]
+        },
+        {
+          "version": "1.1.0",
+          "date": "2026-12-10",
+          "notes": [
+            "按内存大小调整 G1 区域"
+          ]
+        }
+      ],
+      "updated": "2026-12-13",
+      "screenshots": []
+    },
+    {
+      "id": "theme-sakura",
+      "name": "樱花主题",
+      "version": "2.0.0",
+      "description": "粉色樱花配色，适用于四种布局，带浅色和深色两个版本。",
+      "subtitle": "粉色樱花配色",
+      "longDescription": "为 PCL、HMCL、Prism、BakaXL 四种布局各添加「樱花」和「夜樱」两套配色。\n\n安装后在「设置 → 个性化」中选择即可，随时可以切回默认主题。",
+      "author": "Open Craft Team",
+      "homepage": "https://github.com/errormoonlight1225/OpenCraft-Launcher",
+      "tags": [
+        "theme"
+      ],
+      "permissions": [
+        "theme"
+      ],
+      "icon": "plugins/theme-sakura.svg",
+      "color": "#e86a9a",
+      "download": "plugins/theme-sakura-2.0.0.ocplugin",
+      "sha256": "a2596297a23fc12f850c1167c57a4028b8c101a039dd8a47ef308f4a6afdc8b7",
+      "size": 854,
+      "changelog": [
+        {
+          "version": "2.0.0",
+          "date": "2026-12-13",
+          "notes": [
+            "改写为 Lua 插件",
+            "四种布局都有浅色 / 深色版本"
+          ]
+        }
+      ],
+      "updated": "2026-12-13",
+      "screenshots": []
+    },
+    {
+      "id": "toolbox",
+      "name": "实用工具箱",
+      "version": "2.0.0",
+      "description": "清理日志和崩溃报告、查看各实例占用空间、一键打开截图文件夹。",
+      "subtitle": "清理与空间统计",
+      "longDescription": "· 一键清理所有实例的日志和崩溃报告\n· 统计每个实例占用的磁盘空间\n· 快速打开截图文件夹和游戏目录\n\n清理功能也会出现在「更多 → 百宝箱」的插件操作里。",
+      "author": "Open Craft Team",
+      "homepage": "https://github.com/errormoonlight1225/OpenCraft-Launcher",
+      "tags": [
+        "tools"
+      ],
+      "permissions": [
+        "fs"
+      ],
+      "icon": "plugins/toolbox.svg",
+      "color": "#4b7bec",
+      "download": "plugins/toolbox-2.0.0.ocplugin",
+      "sha256": "8a1f85bf84ba1d634f545ad717f8b6b45368b606d5c843e43df618329cbced12",
+      "size": 1360,
+      "changelog": [
+        {
+          "version": "2.0.0",
+          "date": "2026-12-13",
+          "notes": [
+            "改写为 Lua 插件",
+            "新增实例空间统计"
+          ]
+        }
+      ],
+      "updated": "2026-12-13",
+      "screenshots": []
+    }
+  ]
+}

@@ -1,0 +1,984 @@
+//! The egui application: window chrome per layout, navigation, toasts, tasks.
+
+mod accounts;
+mod download;
+mod home;
+mod instances;
+mod more;
+mod netpage;
+mod plugins;
+mod settings;
+pub mod theme;
+pub mod widgets;
+
+use crate::core::{self, config, launch, platform, tasks, ToastKind};
+use egui::{Align2, Color32, FontId, Rect, RichText, Sense, Stroke, Ui, Vec2};
+use egui_phosphor::regular as ph;
+use std::collections::HashMap;
+use theme::{mix, Layout, Theme};
+use widgets::*;
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Page {
+    Home,
+    Download,
+    Instances,
+    Instance(String),
+    Accounts,
+    Settings,
+    Plugins,
+    Network,
+    More,
+    Plugin(String, String),
+}
+
+impl Page {
+    pub fn title(&self) -> String {
+        match self {
+            Page::Home => "启动".into(),
+            Page::Download => "下载".into(),
+            Page::Instances => "实例".into(),
+            Page::Instance(id) => id.clone(),
+            Page::Accounts => "账户".into(),
+            Page::Settings => "设置".into(),
+            Page::Plugins => "插件".into(),
+            Page::Network => "联机".into(),
+            Page::More => "更多".into(),
+            Page::Plugin(_, p) => crate::plugins::pages().into_iter().find(|x| &x.1 == p).map(|x| x.2).unwrap_or_else(|| p.clone()),
+        }
+    }
+    pub fn icon(&self) -> &'static str {
+        match self {
+            Page::Home => ph::ROCKET_LAUNCH,
+            Page::Download => ph::DOWNLOAD_SIMPLE,
+            Page::Instances | Page::Instance(_) => ph::CUBE,
+            Page::Accounts => ph::USER_CIRCLE,
+            Page::Settings => ph::GEAR_SIX,
+            Page::Plugins => ph::PUZZLE_PIECE,
+            Page::Network => ph::GLOBE_HEMISPHERE_WEST,
+            Page::More => ph::DOTS_THREE_CIRCLE,
+            Page::Plugin(..) => ph::PLUG,
+        }
+    }
+}
+
+struct Toast {
+    text: String,
+    kind: ToastKind,
+    born: f64,
+}
+
+/// "千万别点" effects.
+#[derive(Default)]
+pub struct Prank {
+    pub kind: u32,
+    pub until: f64,
+    pub started: f64,
+}
+
+pub struct App {
+    pub page: Page,
+    history: Vec<Page>,
+    pub theme: Theme,
+    system_dark: bool,
+    pub images: Images,
+    pub faces: HashMap<String, Option<egui::TextureHandle>>,
+    face_jobs: HashMap<String, Async<Vec<u8>>>,
+    toasts: Vec<Toast>,
+    pub home: home::State,
+    pub download: download::State,
+    pub instances: instances::State,
+    pub accounts: accounts::State,
+    pub settings: settings::State,
+    pub plugins: plugins::State,
+    pub net: netpage::State,
+    pub more: more::State,
+    pub prank: Prank,
+    pub tip: usize,
+    bg_tex: Option<(String, egui::TextureHandle)>,
+    last_theme_key: String,
+    pub confirm: Option<(String, String, Box<dyn FnOnce(&mut App) + Send>)>,
+    pub frame_time: f64,
+}
+
+static APP_CTX: std::sync::OnceLock<egui::Context> = std::sync::OnceLock::new();
+
+/// Start launching an instance (callable from anywhere, including plugins).
+pub fn launch_instance(id: &str, server: Option<String>) {
+    let id = id.to_string();
+    let title = format!("启动 {id}");
+    tasks::spawn(title, move |t| {
+        let gp = launch::launch(&id, launch::Options { server, demo: false }, t)?;
+        t.stage("等待游戏窗口");
+        for _ in 0..600 {
+            if gp.window_shown.load(std::sync::atomic::Ordering::SeqCst) || !gp.running() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            if t.cancelled() {
+                gp.kill();
+                break;
+            }
+        }
+        if !gp.running() && gp.exit.lock().unwrap().unwrap_or(0) != 0 {
+            core::toast("游戏异常退出，可在「更多 → 日志」中查看崩溃分析", ToastKind::Error);
+        } else {
+            core::toast(format!("{id} 已启动"), ToastKind::Success);
+            if let Some(ctx) = APP_CTX.get() {
+                match config::get().after_launch.as_str() {
+                    "minimize" => ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
+                    "close" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    });
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let ctx = cc.egui_ctx.clone();
+        let _ = APP_CTX.set(ctx.clone());
+        let c2 = ctx.clone();
+        core::set_repaint(move || c2.request_repaint());
+        egui_extras::install_image_loaders(&ctx);
+        theme::install_fonts(&ctx);
+        let system_dark = theme::system_dark();
+        let theme = Theme::current(system_dark);
+        theme.apply(&ctx);
+        // Heavy things happen in the background so the window shows instantly.
+        std::thread::spawn(|| {
+            crate::plugins::load_all();
+        });
+        std::thread::spawn(|| {
+            let _ = core::versions::manifest(false);
+            core::request_repaint();
+        });
+        if crate::network::can_connect() {
+            crate::network::connect();
+        }
+        let tip = (platform::now_ms() / 1000) as usize;
+        App {
+            page: Page::Home,
+            history: vec![],
+            theme,
+            system_dark,
+            images: Images::default(),
+            faces: HashMap::new(),
+            face_jobs: HashMap::new(),
+            toasts: vec![],
+            home: Default::default(),
+            download: Default::default(),
+            instances: Default::default(),
+            accounts: Default::default(),
+            settings: Default::default(),
+            plugins: Default::default(),
+            net: Default::default(),
+            more: Default::default(),
+            prank: Prank::default(),
+            tip,
+            bg_tex: None,
+            last_theme_key: String::new(),
+            confirm: None,
+            frame_time: 0.0,
+        }
+    }
+
+    pub fn go(&mut self, p: Page) {
+        if p != self.page {
+            if p == Page::Home {
+                self.history.clear();
+            } else {
+                self.history.push(self.page.clone());
+            }
+            self.page = p;
+        }
+    }
+
+    pub fn back(&mut self) {
+        self.page = self.history.pop().unwrap_or(Page::Home);
+    }
+
+    pub fn ask(&mut self, title: &str, text: &str, f: impl FnOnce(&mut App) + Send + 'static) {
+        self.confirm = Some((title.into(), text.into(), Box::new(f)));
+    }
+
+    fn refresh_theme(&mut self, ctx: &egui::Context) {
+        let c = config::get();
+        let key = format!("{}|{}|{}|{:?}|{}|{}|{}", c.layout, c.theme, c.mode, c.accent, c.background, crate::plugins::themes().len(), self.system_dark);
+        if key != self.last_theme_key {
+            self.last_theme_key = key;
+            self.theme = Theme::current(self.system_dark);
+            self.theme.apply(ctx);
+        }
+    }
+
+    /// Skin face texture for an account (cached).
+    pub fn face(&mut self, ctx: &egui::Context, a: &core::accounts::Account) -> Option<egui::TextureHandle> {
+        if let Some(t) = self.faces.get(&a.id) {
+            return t.clone();
+        }
+        let job = self.face_jobs.entry(a.id.clone()).or_default();
+        if job.idle() {
+            let acc = a.clone();
+            job.start(move || {
+                let url = core::accounts::skin_url(&acc).ok_or("no skin")?;
+                let (s, b) = core::net::get_raw(&url, &[]).map_err(|e| e.0)?;
+                if s != 200 {
+                    return Err("http".into());
+                }
+                Ok(b)
+            });
+        }
+        if job.poll() {
+            let tex = job.ok().and_then(|b| skin_face(ctx, &format!("face-{}", a.id), b));
+            self.faces.insert(a.id.clone(), tex.clone());
+            return tex;
+        }
+        None
+    }
+
+    pub fn avatar(&mut self, ui: &mut Ui, a: Option<&core::accounts::Account>, size: f32) -> egui::Response {
+        let ctx = ui.ctx().clone();
+        match a {
+            Some(a) => match self.face(&ctx, a) {
+                Some(tex) => ui.add(egui::Image::new((tex.id(), Vec2::splat(size))).corner_radius(3).sense(Sense::click())),
+                None => placeholder_face(ui, &a.name, size),
+            },
+            None => placeholder_face(ui, "?", size),
+        }
+    }
+
+    fn all_tips(&self) -> Vec<String> {
+        let mut v: Vec<String> = more::TIPS.iter().map(|s| s.to_string()).collect();
+        v.extend(crate::plugins::tips());
+        v
+    }
+
+    pub fn current_tip(&self) -> String {
+        let tips = self.all_tips();
+        tips[self.tip % tips.len()].clone()
+    }
+
+    pub fn next_tip(&mut self) {
+        self.tip = self.tip.wrapping_add(1 + (platform::now_ms() as usize % 7));
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Frame                                                               */
+/* ------------------------------------------------------------------ */
+
+impl eframe::App for App {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0]
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.frame_time = ctx.input(|i| i.time);
+        self.refresh_theme(&ctx);
+        for (text, kind) in core::take_toasts() {
+            self.toasts.push(Toast { text, kind, born: self.frame_time });
+        }
+        // Keep animating while something is running.
+        if tasks::running() > 0 || launch::processes().iter().any(|p| p.running()) || self.prank.until > self.frame_time {
+            ctx.request_repaint_after(std::time::Duration::from_millis(if self.prank.until > self.frame_time { 16 } else { 250 }));
+        }
+
+        let full = ui.max_rect();
+        let mut root = ui.new_child(egui::UiBuilder::new().max_rect(full));
+        self.paint_background(&mut root, full);
+
+        // Prank: shake / tilt the whole UI.
+        let shake = if self.prank.until > self.frame_time && self.prank.kind == 0 {
+            let k = (self.frame_time * 60.0) as i32;
+            Vec2::new(((k * 7919) % 13 - 6) as f32, ((k * 104729) % 9 - 4) as f32)
+        } else {
+            Vec2::ZERO
+        };
+        let inner = full.translate(shake);
+        let mut ui2 = root.new_child(egui::UiBuilder::new().max_rect(inner));
+        match self.theme.layout {
+            Layout::Pcl => self.layout_pcl(&mut ui2),
+            Layout::Hmcl => self.layout_hmcl(&mut ui2),
+            Layout::Prism => self.layout_prism(&mut ui2),
+            Layout::Baka => self.layout_baka(&mut ui2),
+        }
+        self.draw_tasks(&ctx);
+        self.draw_toasts(&ctx);
+        self.draw_confirm(&ctx);
+        more::draw_prank_overlay(self, &ctx);
+        if !config::get().native_titlebar {
+            resize_edges(&ctx, full);
+        }
+    }
+}
+
+impl App {
+    fn paint_background(&mut self, ui: &mut Ui, rect: Rect) {
+        let t = self.theme.clone();
+        if let Some(path) = t.background_image.clone() {
+            if self.bg_tex.as_ref().map(|(p, _)| p != &path).unwrap_or(true) {
+                self.bg_tex = std::fs::read(&path)
+                    .ok()
+                    .and_then(|b| image::load_from_memory(&b).ok())
+                    .map(|img| {
+                        let img = img.to_rgba8();
+                        let size = [img.width() as usize, img.height() as usize];
+                        let ci = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+                        (path.clone(), ui.ctx().load_texture("bg", ci, egui::TextureOptions::LINEAR))
+                    });
+            }
+            if let Some((_, tex)) = &self.bg_tex {
+                // cover
+                let ts = tex.resolution_vec2();
+                let scale = (rect.width() / ts.x).max(rect.height() / ts.y);
+                let sz = ts * scale;
+                let r = Rect::from_center_size(rect.center(), sz);
+                ui.painter().image(tex.id(), r, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+                ui.painter().rect_filled(rect, 0.0, if t.dark { Color32::from_black_alpha(90) } else { Color32::from_white_alpha(40) });
+                return;
+            }
+        }
+        match t.layout {
+            Layout::Pcl => {
+                gradient_diag(ui, rect, t.bg, t.bg2);
+                if !t.dark {
+                    // soft decorative circles like PCL's background
+                    let p = ui.painter();
+                    p.circle_filled(rect.right_bottom() + Vec2::new(-120.0, -60.0), 260.0, t.accent.gamma_multiply(0.05));
+                    p.circle_filled(rect.left_bottom() + Vec2::new(140.0, 30.0), 180.0, t.accent.gamma_multiply(0.04));
+                }
+            }
+            Layout::Hmcl => {
+                gradient(ui, rect, t.bg, t.bg2);
+                let p = ui.painter();
+                // abstract landscape like HMCL's default wallpaper
+                let base = rect.bottom();
+                let hill = |cx: f32, r: f32, c: Color32| p.circle_filled(egui::pos2(cx, base + r * 0.55), r, c);
+                hill(rect.left() + rect.width() * 0.2, rect.width() * 0.45, mix(t.bg2, t.accent, 0.10));
+                hill(rect.left() + rect.width() * 0.8, rect.width() * 0.5, mix(t.bg2, t.accent, 0.16));
+            }
+            Layout::Prism => {
+                ui.painter().rect_filled(rect, 0.0, t.bg);
+            }
+            Layout::Baka => {
+                gradient_diag(ui, rect, t.bg2, t.bg);
+                let p = ui.painter();
+                let time = ui.ctx().input(|i| i.time) as f32;
+                // slow drifting light strips (Metro wallpaper feel)
+                for i in 0..5 {
+                    let x = rect.left() + ((i as f32 * 211.0 + time * 6.0) % (rect.width() + 300.0)) - 150.0;
+                    let r = Rect::from_min_size(egui::pos2(x, rect.top()), Vec2::new(90.0 + i as f32 * 24.0, rect.height()));
+                    p.rect_filled(r, 0.0, Color32::from_white_alpha(if t.dark { 5 } else { 16 }));
+                }
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
+            }
+        }
+    }
+
+    /* ---------------- window controls ---------------- */
+    fn title_bar_interact(&mut self, ui: &mut Ui, rect: Rect) {
+        if config::get().native_titlebar {
+            return;
+        }
+        let resp = ui.interact(rect, ui.scope_id().with("titlebar"), Sense::click_and_drag());
+        if resp.double_clicked() {
+            let max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
+        } else if resp.drag_started() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+    }
+
+    fn window_buttons(&mut self, ui: &mut Ui, fg: Color32, hover: Color32) {
+        if config::get().native_titlebar {
+            return;
+        }
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let h = ui.available_height();
+        let btn = |ui: &mut Ui, icon: &str, close: bool| {
+            let (r, resp) = ui.allocate_exact_size(Vec2::new(44.0, h), Sense::click());
+            if resp.hovered() {
+                ui.painter().rect_filled(r, 0.0, if close { Color32::from_rgb(0xe8, 0x11, 0x23) } else { hover });
+            }
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, icon, FontId::proportional(15.0), if resp.hovered() && close { Color32::WHITE } else { fg });
+            resp.clicked()
+        };
+        if btn(ui, ph::X, true) {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        let max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+        if btn(ui, if max { ph::CORNERS_IN } else { ph::SQUARE }, false) {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
+        }
+        if btn(ui, ph::MINUS, false) {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+    }
+
+    /// Body of the current page.
+    pub fn page_body(&mut self, ui: &mut Ui) {
+        let page = self.page.clone();
+        match page {
+            Page::Home => home::show(self, ui),
+            Page::Download => download::show(self, ui),
+            Page::Instances => instances::show_list(self, ui),
+            Page::Instance(id) => instances::show_detail(self, ui, &id),
+            Page::Accounts => accounts::show(self, ui),
+            Page::Settings => settings::show(self, ui),
+            Page::Plugins => plugins::show(self, ui),
+            Page::Network => netpage::show(self, ui),
+            Page::More => more::show(self, ui),
+            Page::Plugin(p, id) => {
+                let t = self.theme.clone();
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    egui::Frame::NONE.inner_margin(16).show(ui, |ui| {
+                        card(ui, &t, |ui| crate::plugins::render_page(&p, &id, ui));
+                    });
+                });
+            }
+        }
+    }
+
+    fn nav_pages(&self) -> Vec<Page> {
+        let mut v = vec![Page::Home, Page::Download, Page::Instances, Page::Accounts, Page::Network, Page::Plugins, Page::Settings, Page::More];
+        for (p, id, _, _) in crate::plugins::pages() {
+            v.push(Page::Plugin(p, id));
+        }
+        v
+    }
+
+    /* ---------------- PCL CE ---------------- */
+    fn layout_pcl(&mut self, ui: &mut Ui) {
+        let t = self.theme.clone();
+        let full = ui.max_rect();
+        let bar_h = 48.0;
+        let bar = Rect::from_min_size(full.min, Vec2::new(full.width(), bar_h));
+        if t.dark {
+            ui.painter().rect_filled(bar, 0.0, t.title_bg);
+        } else {
+            gradient_diag(ui, bar, mix(t.title_bg, Color32::WHITE, 0.06), mix(t.title_bg, Color32::from_rgb(0, 40, 140), 0.12));
+        }
+        self.title_bar_interact(ui, bar);
+        // title
+        let p = ui.painter();
+        p.text(bar.left_center() + Vec2::new(18.0, 0.0), Align2::LEFT_CENTER, "Open Craft", FontId::proportional(21.0), t.title_fg);
+        let tw = 18.0 + 112.0;
+        p.text(egui::pos2(bar.left() + tw, bar.center().y + 2.0), Align2::LEFT_CENTER, concat!("v", env!("CARGO_PKG_VERSION")), FontId::proportional(11.0), t.title_fg.gamma_multiply(0.75));
+        // tabs centred
+        let tabs = [(Page::Home, ph::PAPER_PLANE_TILT, "启动"), (Page::Download, ph::DOWNLOAD_SIMPLE, "下载"), (Page::Network, ph::LINK, "联机"), (Page::Settings, ph::GEAR_SIX, "设置"), (Page::More, ph::SQUARES_FOUR, "更多")];
+        let tab_w = 92.0;
+        let total = tab_w * tabs.len() as f32;
+        let mut x = bar.center().x - total / 2.0;
+        let active_top = match &self.page {
+            Page::Home | Page::Instances | Page::Instance(_) | Page::Accounts => Page::Home,
+            Page::Plugins | Page::Plugin(..) => Page::More,
+            p => p.clone(),
+        };
+        for (pg, icon, label) in tabs {
+            let r = Rect::from_min_size(egui::pos2(x, bar.top() + 9.0), Vec2::new(tab_w - 8.0, 30.0));
+            let resp = ui.interact(r, ui.scope_id().with(("pcltab", label)), Sense::click());
+            let on = active_top == pg;
+            let p = ui.painter();
+            if on {
+                p.rect_filled(r, 15.0, if t.dark { t.accent } else { Color32::WHITE });
+            } else if resp.hovered() {
+                p.rect_filled(r, 15.0, Color32::from_white_alpha(38));
+            }
+            let fg = if on { if t.dark { Color32::WHITE } else { t.title_bg } } else { t.title_fg };
+            p.text(r.center() - Vec2::new(14.0, 0.0), Align2::CENTER_CENTER, icon, FontId::proportional(15.0), fg);
+            p.text(r.center() + Vec2::new(10.0, 0.0), Align2::CENTER_CENTER, label, FontId::proportional(14.0), fg);
+            if resp.clicked() {
+                self.go(pg);
+            }
+            x += tab_w;
+        }
+        let mut bu = ui.new_child(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        self.window_buttons(&mut bu, t.title_fg, Color32::from_white_alpha(40));
+        let body = Rect::from_min_max(egui::pos2(full.left(), bar.bottom()), full.max);
+        let mut b = ui.new_child(egui::UiBuilder::new().max_rect(body));
+        self.page_body(&mut b);
+    }
+
+    /* ---------------- HMCL ---------------- */
+    fn layout_hmcl(&mut self, ui: &mut Ui) {
+        let t = self.theme.clone();
+        let full = ui.max_rect();
+        let bar = Rect::from_min_size(full.min, Vec2::new(full.width(), 40.0));
+        ui.painter().rect_filled(bar, 0.0, t.title_bg);
+        self.title_bar_interact(ui, bar);
+        let on_home = self.page == Page::Home;
+        let mut x = bar.left() + 12.0;
+        if !on_home {
+            // back + home buttons like HMCL's title bar
+            for (icon, act) in [(ph::ARROW_LEFT, 0), (ph::X, 1)] {
+                let r = Rect::from_center_size(egui::pos2(x + 14.0, bar.center().y), Vec2::splat(30.0));
+                let resp = ui.interact(r, ui.scope_id().with(("hmclnav", act)), Sense::click());
+                if resp.hovered() {
+                    ui.painter().circle_filled(r.center(), 15.0, Color32::from_white_alpha(40));
+                }
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, icon, FontId::proportional(17.0), t.title_fg);
+                if resp.clicked() {
+                    if act == 0 {
+                        self.back();
+                    } else {
+                        self.go(Page::Home);
+                    }
+                }
+                x += 34.0;
+            }
+        }
+        let title = if on_home { "Open Craft Launcher".to_string() } else { self.page.title() };
+        ui.painter().text(egui::pos2(x + 6.0, bar.center().y), Align2::LEFT_CENTER, title, FontId::proportional(15.0), t.title_fg);
+        let mut bu = ui.new_child(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        self.window_buttons(&mut bu, t.title_fg, Color32::from_white_alpha(40));
+
+        let body = Rect::from_min_max(egui::pos2(full.left(), bar.bottom()), full.max);
+        if on_home {
+            // drawer
+            let side = Rect::from_min_size(body.min, Vec2::new(210.0, body.height()));
+            ui.painter().rect_filled(side, 0.0, t.side);
+            let mut s = ui.new_child(egui::UiBuilder::new().max_rect(side.shrink2(Vec2::new(0.0, 8.0))));
+            s.set_clip_rect(side);
+            egui::ScrollArea::vertical().id_salt("hmcl-drawer").auto_shrink([false, false]).show(&mut s, |ui| self.hmcl_drawer(ui));
+            let content = Rect::from_min_max(egui::pos2(side.right(), body.top()), body.max);
+            let mut c = ui.new_child(egui::UiBuilder::new().max_rect(content));
+            self.page_body(&mut c);
+        } else {
+            let mut c = ui.new_child(egui::UiBuilder::new().max_rect(body));
+            self.page_body(&mut c);
+        }
+    }
+
+    fn hmcl_drawer(&mut self, ui: &mut Ui) {
+        let t = self.theme.clone();
+        let w = ui.available_width();
+        let header = |ui: &mut Ui, s: &str| {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                ui.label(RichText::new(s).size(12.0).color(t.weak));
+            });
+        };
+        header(ui, "账户");
+        let acc = core::accounts::selected();
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 52.0), Sense::click());
+        if resp.hovered() {
+            ui.painter().rect_filled(r, 0.0, t.hover);
+        }
+        let mut cu = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(Vec2::new(14.0, 8.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        self.avatar(&mut cu, acc.as_ref(), 32.0);
+        cu.vertical(|ui| {
+            ui.label(RichText::new(acc.as_ref().map(|a| a.name.clone()).unwrap_or("未登录".into())).strong());
+            ui.label(weak(&t, acc.as_ref().map(|a| format!("{}账户", a.kind_name())).unwrap_or("点击添加账户".into())));
+        });
+        if resp.clicked() {
+            self.go(Page::Accounts);
+        }
+        header(ui, "游戏");
+        let inst = self.home.selected_instance();
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 52.0), Sense::click());
+        if resp.hovered() {
+            ui.painter().rect_filled(r, 0.0, t.hover);
+        }
+        let mut cu = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(Vec2::new(14.0, 8.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        instance_tile(&mut cu, inst.as_ref().map(|i| i.loader.as_str()).unwrap_or("vanilla"), 32.0);
+        cu.vertical(|ui| {
+            ui.label(RichText::new(inst.as_ref().map(|i| i.id.clone()).unwrap_or("没有实例".into())).strong());
+            ui.label(weak(&t, inst.as_ref().map(|i| i.display_loader()).unwrap_or("前往下载安装".into())));
+        });
+        if resp.clicked() {
+            self.go(Page::Instances);
+        }
+        for (pg, label) in [(Page::Instances, "版本列表"), (Page::Download, "下载"), (Page::Network, "联机"), (Page::Plugins, "插件"), (Page::Settings, "设置"), (Page::More, "更多")] {
+            if nav_item(ui, &t, pg.icon(), label, false, w, 40.0).clicked() {
+                self.go(pg);
+            }
+        }
+        for (p, id, title, _) in crate::plugins::pages() {
+            if nav_item(ui, &t, ph::PLUG, &title, false, w, 40.0).clicked() {
+                self.go(Page::Plugin(p, id));
+            }
+        }
+    }
+
+    /* ---------------- Prism ---------------- */
+    fn layout_prism(&mut self, ui: &mut Ui) {
+        let t = self.theme.clone();
+        let full = ui.max_rect();
+        let native = config::get().native_titlebar;
+        let title_h = if native { 0.0 } else { 30.0 };
+        let title = Rect::from_min_size(full.min, Vec2::new(full.width(), title_h));
+        if !native {
+            ui.painter().rect_filled(title, 0.0, t.title_bg);
+            self.title_bar_interact(ui, title);
+            ui.painter().text(title.center(), Align2::CENTER_CENTER, format!("Open Craft Launcher {}", core::VERSION), FontId::proportional(13.0), t.title_fg);
+            ui.painter().text(title.left_center() + Vec2::new(12.0, 0.0), Align2::LEFT_CENTER, ph::CUBE, FontId::proportional(15.0), t.accent);
+            let mut bu = ui.new_child(egui::UiBuilder::new().max_rect(title).layout(egui::Layout::right_to_left(egui::Align::Center)));
+            self.window_buttons(&mut bu, t.title_fg, t.hover);
+        }
+        // toolbar
+        let tb = Rect::from_min_size(egui::pos2(full.left(), title.bottom()), Vec2::new(full.width(), 40.0));
+        ui.painter().rect_filled(tb, 0.0, t.bg);
+        ui.painter().hline(tb.x_range(), tb.bottom() - 0.5, Stroke::new(1.0, t.border));
+        let mut tbu = ui.new_child(egui::UiBuilder::new().max_rect(tb.shrink2(Vec2::new(6.0, 4.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        tbu.spacing_mut().item_spacing.x = 2.0;
+        let tool = |ui: &mut Ui, icon: &str, color: Color32, label: &str, on: bool| -> bool {
+            let galley_w = ui.fonts_mut(|f| f.layout_no_wrap(label.to_string(), FontId::proportional(13.0), t.text).size().x);
+            let (r, resp) = ui.allocate_exact_size(Vec2::new(galley_w + 34.0, 30.0), Sense::click());
+            if on {
+                ui.painter().rect_filled(r, 3.0, mix(t.bg, t.accent, 0.3));
+                ui.painter().rect_stroke(r, 3.0, Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
+            } else if resp.hovered() {
+                ui.painter().rect_filled(r, 3.0, t.hover);
+                ui.painter().rect_stroke(r, 3.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+            }
+            ui.painter().text(r.left_center() + Vec2::new(16.0, 0.0), Align2::CENTER_CENTER, icon, FontId::proportional(17.0), color);
+            ui.painter().text(r.left_center() + Vec2::new(28.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.0), t.text);
+            resp.clicked()
+        };
+        let pg = self.page.clone();
+        if tool(&mut tbu, ph::PLUS_CIRCLE, Color32::from_rgb(0x27, 0xae, 0x60), "添加实例", false) {
+            self.go(Page::Download);
+            self.download.tab = 0;
+        }
+        if tool(&mut tbu, ph::FOLDER, Color32::from_rgb(0xf6, 0xb9, 0x3b), "文件夹", false) {
+            core::paths::open_path(&core::paths::game());
+        }
+        if tool(&mut tbu, ph::GEAR_SIX, t.weak, "设置", pg == Page::Settings) {
+            self.toggle(Page::Settings);
+        }
+        tbu.add(egui::Separator::default().vertical().spacing(10.0));
+        for (p, icon, color, label) in [
+            (Page::Download, ph::DOWNLOAD_SIMPLE, Color32::from_rgb(0x3d, 0xae, 0xe9), "下载"),
+            (Page::Plugins, ph::PUZZLE_PIECE, Color32::from_rgb(0x9b, 0x59, 0xb6), "插件"),
+            (Page::Network, ph::GLOBE_HEMISPHERE_WEST, Color32::from_rgb(0x1a, 0xbc, 0x9c), "联机"),
+            (Page::More, ph::QUESTION, Color32::from_rgb(0xe6, 0x7e, 0x22), "更多"),
+        ] {
+            if tool(&mut tbu, icon, color, label, pg == p) {
+                self.toggle(p);
+            }
+        }
+        for (p, id, title, _) in crate::plugins::pages() {
+            let page = Page::Plugin(p, id);
+            if tool(&mut tbu, ph::PLUG, t.accent, &title, pg == page) {
+                self.toggle(page);
+            }
+        }
+        // account chip on the right
+        let acc = core::accounts::selected();
+        tbu.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let name = acc.as_ref().map(|a| a.name.clone()).unwrap_or("无账户".into());
+            let resp = ui.add(egui::Button::new(format!("{name}  {}", ph::CARET_DOWN)).fill(Color32::TRANSPARENT).stroke(Stroke::new(1.0, t.border)));
+            self.avatar(ui, acc.as_ref(), 22.0);
+            egui::Popup::menu(&resp).show(|ui| {
+                for a in core::accounts::list() {
+                    let on = acc.as_ref().map(|x| x.id == a.id).unwrap_or(false);
+                    if ui.selectable_label(on, format!("{} ({})", a.name, a.kind_name())).clicked() {
+                        core::accounts::select(&a.id);
+                    }
+                }
+                ui.separator();
+                if ui.button("管理账户…").clicked() {
+                    self.go(Page::Accounts);
+                }
+            });
+        });
+
+        // status bar
+        let sb = Rect::from_min_max(egui::pos2(full.left(), full.bottom() - 24.0), full.max);
+        ui.painter().rect_filled(sb, 0.0, t.bg);
+        ui.painter().hline(sb.x_range(), sb.top() + 0.5, Stroke::new(1.0, t.border));
+        let total_play: u64 = core::instances::list().iter().map(|i| i.settings.play_time).sum();
+        let status = match self.home.selected_instance() {
+            Some(i) => format!("Minecraft {} · 上次游玩 {}   ·   总游戏时长 {}", i.mc_version, human_ago(i.settings.last_played), human_duration(total_play)),
+            None => "没有实例".into(),
+        };
+        ui.painter().text(sb.left_center() + Vec2::new(10.0, 0.0), Align2::LEFT_CENTER, status, FontId::proportional(12.0), t.weak);
+
+        let body = Rect::from_min_max(egui::pos2(full.left(), tb.bottom()), egui::pos2(full.right(), sb.top()));
+        let mut b = ui.new_child(egui::UiBuilder::new().max_rect(body));
+        if self.page == Page::Home {
+            self.page_body(&mut b);
+        } else {
+            // Prism opens everything else as a dialog-like page with a Close footer.
+            let foot = Rect::from_min_max(egui::pos2(body.left(), body.bottom() - 44.0), body.max);
+            let content = Rect::from_min_max(body.min, egui::pos2(body.right(), foot.top()));
+            let mut c = b.new_child(egui::UiBuilder::new().max_rect(content));
+            self.page_body(&mut c);
+            b.painter().hline(foot.x_range(), foot.top() + 0.5, Stroke::new(1.0, t.border));
+            let mut f = b.new_child(egui::UiBuilder::new().max_rect(foot.shrink2(Vec2::new(12.0, 8.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
+            if f.add(egui::Button::new(format!("{}  关闭", ph::X)).min_size(Vec2::new(90.0, 26.0))).clicked() {
+                self.go(Page::Home);
+            }
+            if !self.history.is_empty() && f.add(egui::Button::new(format!("{}  返回", ph::ARROW_LEFT)).min_size(Vec2::new(90.0, 26.0))).clicked() {
+                self.back();
+            }
+        }
+    }
+
+    fn toggle(&mut self, p: Page) {
+        if self.page == p {
+            self.go(Page::Home);
+        } else {
+            self.go(p);
+        }
+    }
+
+    /* ---------------- BakaXL ---------------- */
+    fn layout_baka(&mut self, ui: &mut Ui) {
+        let t = self.theme.clone();
+        let full = ui.max_rect();
+        // accent window border
+        ui.painter().rect_stroke(full, 0.0, Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
+        let bar = Rect::from_min_size(full.min, Vec2::new(full.width(), 32.0));
+        self.title_bar_interact(ui, bar);
+        ui.painter().text(bar.left_center() + Vec2::new(14.0, 0.0), Align2::LEFT_CENTER, "OPEN CRAFT LAUNCHER", FontId::proportional(12.5), t.text.gamma_multiply(0.85));
+        let mut bu = ui.new_child(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        self.window_buttons(&mut bu, t.text, t.hover);
+        let body = Rect::from_min_max(egui::pos2(full.left() + 1.0, bar.bottom()), full.max - Vec2::splat(1.0));
+        let mut b = ui.new_child(egui::UiBuilder::new().max_rect(body));
+        if self.page == Page::Home {
+            self.page_body(&mut b);
+            return;
+        }
+        // Metro page header: round back button + big title
+        let head = Rect::from_min_size(body.min, Vec2::new(body.width(), 70.0));
+        let back = Rect::from_center_size(head.left_center() + Vec2::new(40.0, 0.0), Vec2::splat(38.0));
+        let resp = b.interact(back, b.scope_id().with("metro-back"), Sense::click());
+        b.painter().circle_stroke(back.center(), 18.0, Stroke::new(2.0, if resp.hovered() { t.accent } else { t.text }));
+        b.painter().text(back.center(), Align2::CENTER_CENTER, ph::ARROW_LEFT, FontId::proportional(18.0), if resp.hovered() { t.accent } else { t.text });
+        if resp.clicked() {
+            self.back();
+        }
+        b.painter().text(egui::pos2(back.right() + 18.0, head.center().y), Align2::LEFT_CENTER, self.page.title(), FontId::proportional(32.0), t.text);
+        let content = Rect::from_min_max(egui::pos2(body.left(), head.bottom()), body.max);
+        let mut c = b.new_child(egui::UiBuilder::new().max_rect(content));
+        self.page_body(&mut c);
+    }
+
+    /* ---------------- overlays ---------------- */
+    fn draw_tasks(&mut self, ctx: &egui::Context) {
+        let list = tasks::list();
+        if list.is_empty() {
+            return;
+        }
+        let t = self.theme.clone();
+        egui::Area::new(egui::Id::unique("tasks")).anchor(Align2::LEFT_BOTTOM, Vec2::new(14.0, -14.0)).order(egui::Order::Foreground).show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).fill(ui.visuals().window_fill).corner_radius(t.radius.max(4)).inner_margin(12).show(ui, |ui| {
+                ui.set_width(300.0);
+                ui.label(RichText::new(format!("{}  任务", ph::LIST_CHECKS)).strong());
+                for task in list.iter().rev().take(4) {
+                    let s = task.state();
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&task.title).strong());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if s.done {
+                                if ui.small_button(ph::X).clicked() {
+                                    tasks::dismiss(task.id);
+                                }
+                            } else if ui.small_button("取消").clicked() {
+                                task.cancel();
+                            }
+                        });
+                    });
+                    if let Some(e) = &s.error {
+                        ui.label(RichText::new(e).color(t.danger).size(12.0));
+                    } else if s.done {
+                        ui.label(RichText::new("完成").color(t.success).size(12.0));
+                    } else {
+                        ui.label(weak(&t, format!("{} {}", s.stage, s.detail)));
+                        match s.progress {
+                            Some(p) => {
+                                ui.add(egui::ProgressBar::new(p).desired_height(6.0).fill(t.accent));
+                            }
+                            None => {
+                                ui.add(egui::ProgressBar::new(((ctx.input(|i| i.time) * 0.7) % 1.0) as f32).desired_height(6.0).fill(t.accent.gamma_multiply(0.6)));
+                            }
+                        }
+                    }
+                }
+            });
+        });
+    }
+
+    fn draw_toasts(&mut self, ctx: &egui::Context) {
+        let now = self.frame_time;
+        self.toasts.retain(|t| now - t.born < 5.0);
+        if self.toasts.is_empty() {
+            return;
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        let t = self.theme.clone();
+        egui::Area::new(egui::Id::unique("toasts")).anchor(Align2::RIGHT_BOTTOM, Vec2::new(-16.0, -16.0)).order(egui::Order::Tooltip).show(ctx, |ui| {
+            for toast in self.toasts.iter().rev().take(5) {
+                let (icon, c) = match toast.kind {
+                    ToastKind::Info => (ph::INFO, t.accent),
+                    ToastKind::Success => (ph::CHECK_CIRCLE, t.success),
+                    ToastKind::Warn => (ph::WARNING, t.warn),
+                    ToastKind::Error => (ph::X_CIRCLE, t.danger),
+                };
+                egui::Frame::popup(ui.style()).fill(ui.visuals().window_fill).corner_radius(t.radius.max(4)).inner_margin(egui::Margin::symmetric(14, 10)).show(ui, |ui| {
+                    ui.set_max_width(360.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(icon).color(c).size(18.0));
+                        ui.add(egui::Label::new(&toast.text).wrap());
+                    });
+                });
+                ui.add_space(6.0);
+            }
+        });
+    }
+
+    fn draw_confirm(&mut self, ctx: &egui::Context) {
+        let Some((title, text, _)) = &self.confirm else { return };
+        let (title, text) = (title.clone(), text.clone());
+        let t = self.theme.clone();
+        let mut result = None;
+        egui::Modal::new(egui::Id::unique("confirm")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.heading(&title);
+            ui.add_space(6.0);
+            ui.label(&text);
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if danger(ui, &t, "确定").clicked() {
+                    result = Some(true);
+                }
+                if ui.button("取消").clicked() {
+                    result = Some(false);
+                }
+            });
+        });
+        if let Some(ok) = result {
+            if let Some((_, _, f)) = self.confirm.take() {
+                if ok {
+                    f(self);
+                }
+            }
+        }
+    }
+}
+
+/// Resize handles for the undecorated window.
+fn resize_edges(ctx: &egui::Context, rect: Rect) {
+    if ctx.input(|i| i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false)) {
+        return;
+    }
+    let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else { return };
+    let m = 5.0;
+    let l = pos.x - rect.left() < m;
+    let r = rect.right() - pos.x < m;
+    let tp = pos.y - rect.top() < m;
+    let b = rect.bottom() - pos.y < m;
+    use egui::viewport::ResizeDirection as D;
+    let dir = match (l, r, tp, b) {
+        (true, _, true, _) => Some((D::NorthWest, egui::CursorIcon::ResizeNorthWest)),
+        (_, true, true, _) => Some((D::NorthEast, egui::CursorIcon::ResizeNorthEast)),
+        (true, _, _, true) => Some((D::SouthWest, egui::CursorIcon::ResizeSouthWest)),
+        (_, true, _, true) => Some((D::SouthEast, egui::CursorIcon::ResizeSouthEast)),
+        (true, ..) => Some((D::West, egui::CursorIcon::ResizeWest)),
+        (_, true, ..) => Some((D::East, egui::CursorIcon::ResizeEast)),
+        (_, _, true, _) => Some((D::North, egui::CursorIcon::ResizeNorth)),
+        (_, _, _, true) => Some((D::South, egui::CursorIcon::ResizeSouth)),
+        _ => None,
+    };
+    if let Some((d, cursor)) = dir {
+        ctx.set_cursor_icon(cursor);
+        if ctx.input(|i| i.pointer.primary_pressed()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(d));
+        }
+    }
+}
+
+/// Side-tab container: renders tabs the way each layout does and returns the body ui.
+pub fn tabbed(theme: &Theme, ui: &mut Ui, id: &str, tabs: &[(&str, &str)], current: &mut usize, body: impl FnOnce(&mut Ui, usize)) {
+    let t = theme.clone();
+    let full = ui.max_rect();
+    match t.layout {
+        Layout::Baka => {
+            // Pivot headers
+            let head = Rect::from_min_size(full.min + Vec2::new(30.0, 0.0), Vec2::new(full.width() - 30.0, 40.0));
+            let mut hu = ui.new_child(egui::UiBuilder::new().max_rect(head).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            hu.spacing_mut().item_spacing.x = 22.0;
+            for (i, (_, label)) in tabs.iter().enumerate() {
+                let on = i == *current;
+                let r = hu.add(egui::Label::new(RichText::new(*label).size(19.0).color(if on { t.text } else { t.weak })).sense(Sense::click()));
+                if r.clicked() {
+                    *current = i;
+                }
+            }
+            let rest = Rect::from_min_max(egui::pos2(full.left(), head.bottom()), full.max);
+            let mut b = ui.new_child(egui::UiBuilder::new().max_rect(rest));
+            body(&mut b, *current);
+        }
+        _ => {
+            let w = match t.layout {
+                Layout::Pcl => 150.0,
+                Layout::Hmcl => 170.0,
+                _ => 170.0,
+            };
+            let side = Rect::from_min_size(full.min, Vec2::new(w, full.height()));
+            let p = ui.painter();
+            match t.layout {
+                Layout::Pcl => {
+                    p.rect_filled(side, 0.0, t.side);
+                }
+                Layout::Hmcl => {
+                    p.rect_filled(side, 0.0, t.side);
+                }
+                _ => {
+                    p.rect_filled(side.shrink(8.0), 2.0, t.panel);
+                    p.rect_stroke(side.shrink(8.0), 2.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+                }
+            }
+            let inner = if t.layout == Layout::Prism { side.shrink(10.0) } else { side.shrink2(Vec2::new(0.0, 10.0)) };
+            let mut s = ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt((id, "tabs")));
+            s.spacing_mut().item_spacing.y = if t.layout == Layout::Prism { 1.0 } else { 2.0 };
+            for (i, (icon, label)) in tabs.iter().enumerate() {
+                let h = if t.layout == Layout::Prism { 30.0 } else { 40.0 };
+                if nav_item(&mut s, &t, icon, label, i == *current, inner.width(), h).clicked() {
+                    *current = i;
+                }
+            }
+            let rest = Rect::from_min_max(egui::pos2(side.right(), full.top()), full.max);
+            let mut b = ui.new_child(egui::UiBuilder::new().max_rect(rest).id_salt((id, "body", *current)));
+            body(&mut b, *current);
+        }
+    }
+}
+
+/// Standard scrolling content area with page padding.
+pub fn scroll_page(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, add: impl FnOnce(&mut Ui)) {
+    egui::ScrollArea::vertical().id_salt(id).auto_shrink([false, false]).show(ui, |ui| {
+        egui::Frame::NONE.inner_margin(egui::Margin { left: 18, right: 18, top: 14, bottom: 18 }).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 10.0;
+            add(ui);
+        });
+    });
+}
+
+pub fn run() -> eframe::Result<()> {
+    let c = config::get();
+    let icon = image::load_from_memory(include_bytes!("../../assets/icon.png")).ok().map(|i| {
+        let i = i.to_rgba8();
+        egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }
+    });
+    let mut vp = egui::ViewportBuilder::default()
+        .with_title("Open Craft Launcher")
+        .with_inner_size([1000.0, 640.0])
+        .with_min_inner_size([820.0, 520.0])
+        .with_decorations(c.native_titlebar)
+        .with_transparent(false)
+        .with_app_id("opencraft-launcher");
+    if let Some(i) = icon {
+        vp = vp.with_icon(std::sync::Arc::new(i));
+    }
+    let opts = eframe::NativeOptions { viewport: vp, centered: true, ..Default::default() };
+    eframe::run_native("Open Craft Launcher", opts, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+}

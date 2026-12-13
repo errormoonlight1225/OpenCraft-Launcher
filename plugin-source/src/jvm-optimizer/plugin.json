@@ -1,0 +1,1 @@
+{"id":"jvm-optimizer","name":"JVM 参数优化","version":"2.0.0","description":"按 Java 版本、内存和加载器自动调整 JVM 参数，可选 ZGC / 预分配内存。","author":"Open Craft Team","main":"main.lua","permissions":["launch"],"color":"#e8743b"}

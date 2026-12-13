@@ -1,0 +1,1 @@
+{"id":"hello-world","name":"Hello World","version":"1.0.0","description":"最小的插件示例：事件、通知、页面和存储，适合作为写插件的起点。","author":"Open Craft Team","main":"main.lua","permissions":[],"color":"#3fb68b"}

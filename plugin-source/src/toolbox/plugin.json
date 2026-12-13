@@ -1,0 +1,1 @@
+{"id":"toolbox","name":"实用工具箱","version":"2.0.0","description":"清理日志和崩溃报告、查看各实例占用空间、一键打开截图文件夹。","author":"Open Craft Team","main":"main.lua","permissions":["fs"],"color":"#4b7bec"}

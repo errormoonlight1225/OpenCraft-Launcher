@@ -1,0 +1,58 @@
+//! Launcher core: everything that does not draw pixels.
+
+pub mod accounts;
+pub mod config;
+pub mod hooks;
+pub mod install;
+pub mod instances;
+pub mod java;
+pub mod launch;
+pub mod loaders;
+pub mod modrinth;
+pub mod net;
+pub mod paths;
+pub mod platform;
+pub mod sync;
+pub mod tasks;
+pub mod versions;
+
+#[allow(unused_imports)]
+pub use tasks::anyhow_lite::{Error, Result};
+pub use tasks::Task;
+
+use std::sync::OnceLock;
+
+static REPAINT: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+/// Install the UI's repaint callback (so worker threads can wake the UI).
+pub fn set_repaint(f: impl Fn() + Send + Sync + 'static) {
+    let _ = REPAINT.set(Box::new(f));
+}
+
+pub fn request_repaint() {
+    if let Some(f) = REPAINT.get() {
+        f();
+    }
+}
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/* ---------------- toasts (shown by the UI) ---------------- */
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ToastKind {
+    Info,
+    Success,
+    Warn,
+    Error,
+}
+
+static TOASTS: std::sync::Mutex<Vec<(String, ToastKind)>> = std::sync::Mutex::new(Vec::new());
+
+pub fn toast(msg: impl Into<String>, kind: ToastKind) {
+    TOASTS.lock().unwrap().push((msg.into(), kind));
+    request_repaint();
+}
+
+pub fn take_toasts() -> Vec<(String, ToastKind)> {
+    std::mem::take(&mut *TOASTS.lock().unwrap())
+}

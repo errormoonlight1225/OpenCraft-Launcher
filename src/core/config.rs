@@ -1,0 +1,168 @@
+//! Persistent launcher configuration (config.json).
+
+use serde::{Deserialize, Serialize};
+use std::sync::{OnceLock, RwLock};
+
+pub const OFFICIAL_SOURCE: &str = "https://raw.githubusercontent.com/errormoonlight1225/OpenCraft-Launcher/main/plugin-source/index.json";
+pub const OFFICIAL_SOURCE_CDN: &str = "https://cdn.jsdelivr.net/gh/errormoonlight1225/OpenCraft-Launcher@main/plugin-source/index.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// Layout: pcl | hmcl | prism | bakaxl (or a plugin theme id)
+    pub layout: String,
+    /// Theme id (layout preset or plugin theme)
+    pub theme: String,
+    /// "auto" | "light" | "dark"
+    pub mode: String,
+    pub accent: Option<String>,
+    pub native_titlebar: bool,
+    pub game_dir: String,
+    pub java_path: String,
+    pub java_auto_download: bool,
+    /// 0 = automatic
+    pub memory_mb: u32,
+    pub jvm_args: String,
+    pub game_args: String,
+    pub width: u32,
+    pub height: u32,
+    pub fullscreen: bool,
+    /// official | bmclapi | auto
+    pub mirror: String,
+    pub concurrency: usize,
+    pub selected_account: Option<String>,
+    pub selected_instance: Option<String>,
+    pub ms_client_id: String,
+    /// Apply per-OS JVM / process optimisations
+    pub optimize: bool,
+    /// Keep the launcher open / hide / close after the game starts
+    pub after_launch: String,
+    pub show_snapshots: bool,
+    pub show_old: bool,
+    pub plugin_sources: Vec<String>,
+    pub disabled_plugins: Vec<String>,
+    pub network: NetworkConfig,
+    pub tips: bool,
+    pub background: String,
+    pub dont_click_count: u32,
+    pub version_isolation: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NetworkConfig {
+    pub enabled: bool,
+    pub accepted_terms: u32,
+    pub server: String,
+    pub nickname: String,
+    pub force_relay: bool,
+}
+
+impl Default for NetworkConfig {
+    fn default() -> Self {
+        Self { enabled: false, accepted_terms: 0, server: String::new(), nickname: String::new(), force_relay: false }
+    }
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            layout: "pcl".into(),
+            theme: "pcl".into(),
+            mode: "light".into(),
+            accent: None,
+            native_titlebar: false,
+            game_dir: String::new(),
+            java_path: String::new(),
+            java_auto_download: true,
+            memory_mb: 0,
+            jvm_args: String::new(),
+            game_args: String::new(),
+            width: 854,
+            height: 480,
+            fullscreen: false,
+            mirror: "auto".into(),
+            concurrency: 32,
+            selected_account: None,
+            selected_instance: None,
+            ms_client_id: String::new(),
+            optimize: true,
+            after_launch: "keep".into(),
+            show_snapshots: false,
+            show_old: false,
+            plugin_sources: vec![OFFICIAL_SOURCE.into()],
+            disabled_plugins: vec![],
+            network: NetworkConfig::default(),
+            tips: true,
+            background: String::new(),
+            dont_click_count: 0,
+            version_isolation: true,
+        }
+    }
+}
+
+static CFG: OnceLock<RwLock<Config>> = OnceLock::new();
+
+fn cell() -> &'static RwLock<Config> {
+    CFG.get_or_init(|| {
+        let c: Config = std::fs::read_to_string(super::paths::config_file())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        super::paths::set_game(if c.game_dir.is_empty() { None } else { Some(c.game_dir.clone().into()) });
+        RwLock::new(c)
+    })
+}
+
+pub fn get() -> Config {
+    cell().read().unwrap().clone()
+}
+
+pub fn update(f: impl FnOnce(&mut Config)) {
+    let mut c = cell().write().unwrap();
+    f(&mut c);
+    super::paths::set_game(if c.game_dir.is_empty() { None } else { Some(c.game_dir.clone().into()) });
+    save(&c);
+}
+
+fn save(c: &Config) {
+    let p = super::paths::config_file();
+    let _ = std::fs::create_dir_all(p.parent().unwrap());
+    let tmp = p.with_extension("json.tmp");
+    if std::fs::write(&tmp, serde_json::to_vec_pretty(c).unwrap()).is_ok() {
+        let _ = std::fs::rename(&tmp, &p);
+    }
+}
+
+/// Microsoft OAuth client id: config → env → compile-time.
+pub fn ms_client_id() -> Option<String> {
+    let c = get().ms_client_id;
+    if !c.trim().is_empty() {
+        return Some(c.trim().to_string());
+    }
+    if let Ok(v) = std::env::var("OCL_MS_CLIENT_ID") {
+        if !v.is_empty() {
+            return Some(v);
+        }
+    }
+    option_env!("OCL_MS_CLIENT_ID").filter(|s| !s.is_empty()).map(|s| s.to_string())
+}
+
+/// Automatic heap size based on physical memory.
+pub fn auto_memory_mb() -> u32 {
+    let total = super::platform::total_memory_mb();
+    let free = super::platform::free_memory_mb();
+    let want = if total >= 32768 {
+        8192
+    } else if total >= 16384 {
+        6144
+    } else if total >= 8192 {
+        4096
+    } else if total >= 4096 {
+        2048
+    } else {
+        1024
+    };
+    // Don't take more than ~70% of what is free right now, but at least 1 GiB.
+    want.min(((free as f64 * 0.7) as u64).max(1024) as u32).max(1024)
+}

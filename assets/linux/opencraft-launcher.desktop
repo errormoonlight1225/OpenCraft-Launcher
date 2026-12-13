@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Open Craft Launcher
+Comment=Minecraft launcher with Lua plugins
+Exec=opencraft-launcher
+Icon=opencraft-launcher
+Categories=Game;
+Terminal=false

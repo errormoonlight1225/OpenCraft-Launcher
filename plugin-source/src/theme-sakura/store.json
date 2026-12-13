@@ -1,0 +1,1 @@
+{"subtitle":"粉色樱花配色","tags":["theme"],"featured":true,"homepage":"https://github.com/errormoonlight1225/OpenCraft-Launcher","longDescription":"为 PCL、HMCL、Prism、BakaXL 四种布局各添加「樱花」和「夜樱」两套配色。\n\n安装后在「设置 → 个性化」中选择即可，随时可以切回默认主题。","changelog":[{"version":"2.0.0","date":"2026-12-13","notes":["改写为 Lua 插件","四种布局都有浅色 / 深色版本"]}]}

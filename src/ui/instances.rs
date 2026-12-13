@@ -1,0 +1,469 @@
+//! Instance list and per-instance settings (mods, saves, server sync, export).
+
+use super::widgets::*;
+use super::{launch_instance, tabbed, App, Page};
+use crate::core::{self, instances, launch, sync, tasks, ToastKind};
+use egui::{RichText, Ui, Vec2};
+use egui_phosphor::regular as ph;
+
+#[derive(Default)]
+pub struct State {
+    pub tab: usize,
+    pub group_edit: Option<(String, String)>,
+    filter: String,
+    edit: Option<(String, instances::InstanceSettings)>,
+    rename: String,
+    sync_url: String,
+    manifest_base: String,
+    import_path: String,
+    java_list: Async<Vec<core::java::JavaInfo>>,
+}
+
+pub fn show_list(app: &mut App, ui: &mut Ui) {
+    let t = app.theme.clone();
+    app.home.tick(app.frame_time);
+    let list = app.home.list.clone();
+    let sel = app.home.selected_instance().map(|i| i.id);
+    super::scroll_page(ui, "inst-list", |ui| {
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut app.instances.filter).hint_text(format!("{}  筛选", ph::MAGNIFYING_GLASS)).desired_width(200.0));
+            if ui.button(format!("{}  安装新版本", ph::PLUS)).clicked() {
+                app.download.tab = 0;
+                app.go(Page::Download);
+            }
+            if ui.button(format!("{}  打开 versions 文件夹", ph::FOLDER)).clicked() {
+                core::paths::open_path(&core::paths::versions());
+            }
+            if ui.button(format!("{}  刷新", ph::ARROWS_CLOCKWISE)).clicked() {
+                app.home.dirty = true;
+            }
+        });
+        // .mrpack import
+        card(ui, &t, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(format!("{}  导入整合包", ph::PACKAGE));
+                ui.add(egui::TextEdit::singleline(&mut app.instances.import_path).hint_text(".mrpack 文件路径（可拖入窗口）").desired_width(300.0));
+                if ui.button("导入").clicked() {
+                    let p = std::path::PathBuf::from(app.instances.import_path.trim().trim_matches('"'));
+                    import_mrpack(p);
+                    app.instances.import_path.clear();
+                }
+            });
+        });
+        let dropped: Vec<std::path::PathBuf> = ui.ctx().input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
+        for p in dropped {
+            if p.extension().map(|e| e == "mrpack").unwrap_or(false) {
+                import_mrpack(p);
+            }
+        }
+        if list.is_empty() {
+            empty_state(ui, &t, ph::CUBE, "游戏目录中还没有任何版本");
+        }
+        let f = app.instances.filter.to_lowercase();
+        for i in list.iter().filter(|i| f.is_empty() || i.id.to_lowercase().contains(&f)) {
+            let on = sel.as_deref() == Some(&i.id);
+            let action = card(ui, &t, |ui| {
+                ui.horizontal(|ui| {
+                    instance_tile(ui, &i.loader, 40.0);
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&i.id).strong().size(15.0));
+                            if on {
+                                tag(ui, t.accent, "当前");
+                            }
+                            if !i.settings.group.is_empty() {
+                                tag(ui, t.weak, &i.settings.group);
+                            }
+                        });
+                        ui.label(weak(&t, format!("{} · 游玩 {} · 上次 {}", i.display_loader(), human_duration(i.settings.play_time), human_ago(i.settings.last_played))));
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let mut a = 0;
+                        if ui.button(ph::GEAR_SIX).on_hover_text("设置").clicked() {
+                            a = 2;
+                        }
+                        if ui.button(ph::FOLDER).on_hover_text("文件夹").clicked() {
+                            core::paths::open_path(&i.game_dir());
+                        }
+                        if ui.button(ph::PLAY).on_hover_text("启动").clicked() {
+                            a = 3;
+                        }
+                        if !on && ui.button("选择").clicked() {
+                            a = 1;
+                        }
+                        a
+                    })
+                    .inner
+                })
+                .inner
+            });
+            match action {
+                1 => super::home::select_instance(&i.id),
+                2 => app.go(Page::Instance(i.id.clone())),
+                3 => {
+                    super::home::select_instance(&i.id);
+                    launch_instance(&i.id, None);
+                }
+                _ => {}
+            }
+        }
+    });
+}
+
+fn import_mrpack(p: std::path::PathBuf) {
+    if !p.exists() {
+        core::toast("文件不存在", ToastKind::Error);
+        return;
+    }
+    tasks::spawn("导入整合包", move |task| {
+        let id = core::modrinth::install_mrpack(&p, "", task)?;
+        core::toast(format!("整合包 {id} 导入完成"), ToastKind::Success);
+        Ok(())
+    });
+}
+
+pub fn show_detail(app: &mut App, ui: &mut Ui, id: &str) {
+    let Some(inst) = instances::load(id) else {
+        ui.label("实例不存在");
+        if ui.button("返回").clicked() {
+            app.go(Page::Instances);
+        }
+        return;
+    };
+    if app.instances.edit.as_ref().map(|(i, _)| i != id).unwrap_or(true) {
+        app.instances.edit = Some((id.to_string(), inst.settings.clone()));
+        app.instances.rename = id.to_string();
+        app.instances.sync_url = inst.settings.sync_url.clone();
+    }
+    if let Some((gid, g)) = app.instances.group_edit.clone() {
+        if gid == id {
+            if let Some((_, s)) = app.instances.edit.as_mut() {
+                s.group = g;
+            }
+            app.instances.group_edit = None;
+            app.instances.tab = 0;
+        }
+    }
+    let tabs = [(ph::SLIDERS, "概览与设置"), (ph::PUZZLE_PIECE, "模组"), (ph::GLOBE, "存档"), (ph::ARROWS_CLOCKWISE, "服务器同步"), (ph::EXPORT, "导出与高级")];
+    let mut tab = app.instances.tab;
+    let th = app.theme.clone();
+    tabbed(&th, ui, "inst", &tabs, &mut tab, |ui, i| match i {
+        0 => overview(app, ui, &inst),
+        1 => mods(app, ui, &inst),
+        2 => saves(app, ui, &inst),
+        3 => server_sync(app, ui, &inst),
+        _ => advanced(app, ui, &inst),
+    });
+    app.instances.tab = tab;
+}
+
+fn overview(app: &mut App, ui: &mut Ui, inst: &instances::Instance) {
+    let t = app.theme.clone();
+    app.instances.java_list.poll();
+    super::scroll_page(ui, ("inst-ov", &inst.id), |ui| {
+        card(ui, &t, |ui| {
+            ui.horizontal(|ui| {
+                instance_tile(ui, &inst.loader, 56.0);
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(&inst.id).size(18.0).strong());
+                    ui.label(weak(&t, inst.display_loader()));
+                    ui.label(weak(&t, format!("游玩 {} · 上次 {}", human_duration(inst.settings.play_time), human_ago(inst.settings.last_played))));
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if primary(ui, &t, format!("{}  启动", ph::PLAY)).clicked() {
+                        launch_instance(&inst.id, None);
+                    }
+                    if ui.button(format!("{}  文件夹", ph::FOLDER)).clicked() {
+                        core::paths::open_path(&inst.game_dir());
+                    }
+                });
+            });
+        });
+        let Some((_, s)) = app.instances.edit.as_mut() else { return };
+        let mut save = false;
+        section(ui, &t, "基本", |ui| {
+            form_row(ui, "名称", |ui| {
+                ui.add(egui::TextEdit::singleline(&mut app.instances.rename).desired_width(220.0));
+                if app.instances.rename != inst.id && ui.button("重命名").clicked() {
+                    match instances::rename(&inst.id, app.instances.rename.trim()) {
+                        Ok(()) => {
+                            let n = app.instances.rename.trim().to_string();
+                            core::config::update(|c| {
+                                if c.selected_instance.as_deref() == Some(&inst.id) {
+                                    c.selected_instance = Some(n.clone())
+                                }
+                            });
+                            app.home.dirty = true;
+                            app.page = Page::Instance(n);
+                        }
+                        Err(e) => core::toast(e.0, ToastKind::Error),
+                    }
+                }
+            });
+            form_row(ui, "分组", |ui| {
+                save |= ui.add(egui::TextEdit::singleline(&mut s.group).hint_text("未分组").desired_width(220.0)).lost_focus();
+            });
+            form_row(ui, "版本隔离", |ui| {
+                let mut v = inst.isolated();
+                if ui.checkbox(&mut v, "存档、模组、配置保存在版本文件夹内").changed() {
+                    s.isolation = Some(v);
+                    save = true;
+                }
+            });
+            form_row(ui, "自动进服", |ui| {
+                save |= ui.add(egui::TextEdit::singleline(&mut s.server).hint_text("mc.example.com:25565").desired_width(220.0)).lost_focus();
+            });
+        });
+        section(ui, &t, "游戏 Java 与内存（留空则使用全局设置）", |ui| {
+            form_row(ui, "Java", |ui| {
+                save |= ui.add(egui::TextEdit::singleline(&mut s.java_path).hint_text("自动选择").desired_width(300.0)).lost_focus();
+                let jl = &mut app.instances.java_list;
+                if ui.button("检测").clicked() {
+                    jl.start(|| Ok(core::java::detect()));
+                }
+            });
+            if let Some(list) = app.instances.java_list.ok() {
+                for j in list {
+                    if ui.selectable_label(s.java_path == j.path.display().to_string(), format!("Java {} ({}, {}) {}", j.major, j.arch, j.vendor, j.path.display())).clicked() {
+                        s.java_path = j.path.display().to_string();
+                        save = true;
+                    }
+                }
+            }
+            form_row(ui, "最大内存", |ui| {
+                let mut m = s.memory_mb as f32;
+                let max = core::platform::total_memory_mb() as f32;
+                if ui.add(egui::Slider::new(&mut m, 0.0..=max.max(2048.0)).step_by(256.0).custom_formatter(|v, _| if v == 0.0 { "跟随全局".into() } else { format!("{v:.0} MB") })).drag_stopped() {
+                    save = true;
+                }
+                s.memory_mb = m as u32;
+            });
+            form_row(ui, "JVM 参数", |ui| {
+                save |= ui.add(egui::TextEdit::singleline(&mut s.jvm_args).desired_width(360.0)).lost_focus();
+            });
+            form_row(ui, "游戏参数", |ui| {
+                save |= ui.add(egui::TextEdit::singleline(&mut s.game_args).desired_width(360.0)).lost_focus();
+            });
+            form_row(ui, "窗口大小", |ui| {
+                save |= ui.add(egui::DragValue::new(&mut s.width).range(0..=7680).prefix("宽 ")).lost_focus();
+                save |= ui.add(egui::DragValue::new(&mut s.height).range(0..=4320).prefix("高 ")).lost_focus();
+                ui.label(weak(&t, "0 = 跟随全局"));
+            });
+        });
+        section(ui, &t, "备注", |ui| {
+            save |= ui.add(egui::TextEdit::multiline(&mut s.notes).desired_rows(3).desired_width(f32::INFINITY)).lost_focus();
+        });
+        if save || ui.button(format!("{}  保存", ph::FLOPPY_DISK)).clicked() {
+            let s2 = s.clone();
+            let _ = instances::update(&inst.id, |x| {
+                let (pt, lp, ls) = (x.play_time, x.last_played, x.last_sync);
+                *x = s2;
+                x.play_time = pt;
+                x.last_played = lp;
+                x.last_sync = ls;
+            });
+            app.home.dirty = true;
+        }
+    });
+}
+
+fn mods(app: &mut App, ui: &mut Ui, inst: &instances::Instance) {
+    let t = app.theme.clone();
+    let list = instances::list_mods(inst);
+    super::scroll_page(ui, ("inst-mods", &inst.id), |ui| {
+        ui.horizontal(|ui| {
+            if ui.button(format!("{}  打开 mods 文件夹", ph::FOLDER)).clicked() {
+                core::paths::open_path(&inst.mods_dir());
+            }
+            if ui.button(format!("{}  下载模组", ph::DOWNLOAD_SIMPLE)).clicked() {
+                app.download.tab = 1;
+                app.download.target_set(&inst.id);
+                app.go(Page::Download);
+            }
+            ui.label(weak(&t, format!("{} 个文件，{} 个已启用", list.len(), list.iter().filter(|m| m.enabled).count())));
+        });
+        if inst.loader == "vanilla" {
+            ui.colored_label(t.warn, "这是原版实例，模组不会被加载。请安装 Fabric / Forge 等加载器。");
+        }
+        if list.is_empty() {
+            empty_state(ui, &t, ph::PUZZLE_PIECE, "没有模组");
+            return;
+        }
+        card(ui, &t, |ui| {
+            for m in &list {
+                ui.horizontal(|ui| {
+                    let mut on = m.enabled;
+                    if ui.checkbox(&mut on, "").changed() {
+                        if let Err(e) = instances::toggle_mod(inst, m) {
+                            core::toast(e.0, ToastKind::Error);
+                        }
+                    }
+                    let name = m.file.trim_end_matches(".disabled");
+                    ui.label(if m.enabled { RichText::new(name) } else { RichText::new(name).strikethrough().color(t.weak) });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button(ph::TRASH).on_hover_text("删除").clicked() {
+                            let _ = std::fs::remove_file(inst.mods_dir().join(&m.file));
+                        }
+                        ui.label(weak(&t, human_bytes(m.size)));
+                    });
+                });
+            }
+        });
+    });
+}
+
+fn saves(app: &mut App, ui: &mut Ui, inst: &instances::Instance) {
+    let t = app.theme.clone();
+    let list = instances::list_saves(inst);
+    super::scroll_page(ui, ("inst-saves", &inst.id), |ui| {
+        if ui.button(format!("{}  打开 saves 文件夹", ph::FOLDER)).clicked() {
+            core::paths::open_path(&inst.game_dir().join("saves"));
+        }
+        if list.is_empty() {
+            empty_state(ui, &t, ph::GLOBE, "还没有存档");
+        }
+        for s in list {
+            card(ui, &t, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(ph::GLOBE_HEMISPHERE_EAST).size(22.0).color(t.success));
+                    ui.label(RichText::new(&s).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("备份").clicked() {
+                            let src = inst.game_dir().join("saves").join(&s);
+                            let dst = inst.game_dir().join("backups").join(format!("{s}-{}.zip", core::platform::now_ms() / 1000));
+                            tasks::spawn(format!("备份 {s}"), move |_| {
+                                zip_dir(&src, &dst)?;
+                                core::toast(format!("已备份到 {}", dst.display()), ToastKind::Success);
+                                Ok(())
+                            });
+                        }
+                        if ui.button("打开").clicked() {
+                            core::paths::open_path(&inst.game_dir().join("saves").join(&s));
+                        }
+                    });
+                });
+            });
+        }
+    });
+}
+
+pub fn zip_dir(src: &std::path::Path, dst: &std::path::Path) -> core::Result<()> {
+    std::fs::create_dir_all(dst.parent().unwrap())?;
+    let f = std::fs::File::create(dst)?;
+    let mut z = zip::ZipWriter::new(f);
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    fn walk(z: &mut zip::ZipWriter<std::fs::File>, root: &std::path::Path, d: &std::path::Path, opts: zip::write::SimpleFileOptions) -> core::Result<()> {
+        for e in std::fs::read_dir(d)?.flatten() {
+            let p = e.path();
+            let rel = p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+            if p.is_dir() {
+                walk(z, root, &p, opts)?;
+            } else {
+                z.start_file(rel, opts)?;
+                std::io::copy(&mut std::fs::File::open(&p)?, z)?;
+            }
+        }
+        Ok(())
+    }
+    walk(&mut z, src.parent().unwrap_or(src), src, opts)?;
+    z.finish()?;
+    Ok(())
+}
+
+fn server_sync(app: &mut App, ui: &mut Ui, inst: &instances::Instance) {
+    let t = app.theme.clone();
+    super::scroll_page(ui, ("inst-sync", &inst.id), |ui| {
+        section(ui, &t, "订阅服务器模组清单", |ui| {
+            ui.label(weak(&t, "填入服务器提供的同步清单（opencraft-sync.json）或 .mrpack 地址。每次启动前会自动同步：下载缺少的文件、删除服务器移除的文件，并禁用服务器未提供的模组。"));
+            ui.add(egui::TextEdit::singleline(&mut app.instances.sync_url).hint_text("https://example.com/pack/opencraft-sync.json").desired_width(f32::INFINITY));
+            ui.horizontal(|ui| {
+                if primary(ui, &t, "保存并立即同步").clicked() {
+                    let url = app.instances.sync_url.trim().to_string();
+                    let id = inst.id.clone();
+                    let _ = instances::update(&id, |s| s.sync_url = url.clone());
+                    tasks::spawn(format!("同步 {id}"), move |task| {
+                        let r = sync::sync_instance(&id, None, Some(task))?;
+                        core::toast(format!("{}：新增 {}，删除 {}，禁用 {}{}", r.name, r.downloaded, r.removed, r.disabled, r.message.map(|m| format!("\n{m}")).unwrap_or_default()), ToastKind::Success);
+                        Ok(())
+                    });
+                }
+                if !inst.settings.sync_url.is_empty() && ui.button("取消订阅").clicked() {
+                    let _ = instances::update(&inst.id, |s| s.sync_url.clear());
+                    app.instances.sync_url.clear();
+                }
+            });
+            if inst.settings.last_sync > 0 {
+                ui.label(weak(&t, format!("上次同步：{}", human_ago(inst.settings.last_sync))));
+            }
+        });
+        section(ui, &t, "服主工具：从此实例生成清单", |ui| {
+            ui.label(weak(&t, "扫描 mods 与 config 文件夹生成 opencraft-sync.json。把它和文件一起上传到静态托管，然后把清单地址发给玩家。"));
+            form_row(ui, "文件基础地址", |ui| {
+                ui.add(egui::TextEdit::singleline(&mut app.instances.manifest_base).hint_text("https://cdn.example.com/pack/（可留空）").desired_width(320.0));
+            });
+            if ui.button(format!("{}  生成清单", ph::FILE_ARROW_DOWN)).clicked() {
+                let dir = inst.game_dir();
+                match sync::build_manifest(&dir, &inst.id, &["mods", "config"], &app.instances.manifest_base, &inst.mc_version, &inst.settings.server) {
+                    Ok(m) => {
+                        let out = dir.join("opencraft-sync.json");
+                        if std::fs::write(&out, serde_json::to_vec_pretty(&m).unwrap()).is_ok() {
+                            core::toast(format!("已生成 {}", out.display()), ToastKind::Success);
+                            core::paths::open_path(&dir);
+                        }
+                    }
+                    Err(e) => core::toast(e.0, ToastKind::Error),
+                }
+            }
+        });
+    });
+}
+
+fn advanced(app: &mut App, ui: &mut Ui, inst: &instances::Instance) {
+    let t = app.theme.clone();
+    super::scroll_page(ui, ("inst-adv", &inst.id), |ui| {
+        section(ui, &t, "导出", |ui| {
+            if ui.button(format!("{}  导出启动脚本", ph::TERMINAL)).clicked() {
+                let id = inst.id.clone();
+                let out = core::paths::data().join(format!("launch-{id}.{}", if cfg!(windows) { "bat" } else { "sh" }));
+                tasks::spawn(format!("导出 {id} 启动脚本"), move |_| {
+                    launch::export_script(&id, &out)?;
+                    core::toast(format!("已导出到 {}（访问令牌已隐藏）", out.display()), ToastKind::Success);
+                    core::paths::open_path(out.parent().unwrap());
+                    Ok(())
+                });
+            }
+        });
+        section(ui, &t, "修复", |ui| {
+            ui.horizontal(|ui| {
+                if ui.button("补全游戏文件").on_hover_text("重新校验并下载缺失或损坏的文件").clicked() {
+                    let id = inst.id.clone();
+                    let gd = inst.game_dir();
+                    tasks::spawn(format!("校验 {id}"), move |task| {
+                        let v = core::versions::resolve(&id)?;
+                        core::install::install(&v, &gd, Some(task))?;
+                        core::toast("文件校验完成", ToastKind::Success);
+                        Ok(())
+                    });
+                }
+                if ui.button("清理本地库").clicked() {
+                    let _ = std::fs::remove_dir_all(core::paths::natives(&inst.id));
+                    core::toast("已清理，将在下次启动时重新解压", ToastKind::Info);
+                }
+            });
+        });
+        section(ui, &t, "危险操作", |ui| {
+            if danger(ui, &t, format!("{}  删除实例", ph::TRASH)).clicked() {
+                let id = inst.id.clone();
+                app.ask("删除实例", &format!("确定删除 {id} 吗？版本文件夹（包括隔离的存档与模组）会被删除，无法撤销。"), move |app| {
+                    match instances::delete(&id) {
+                        Ok(()) => core::toast("已删除", ToastKind::Success),
+                        Err(e) => core::toast(e.0, ToastKind::Error),
+                    }
+                    app.home.dirty = true;
+                    app.go(Page::Instances);
+                });
+            }
+        });
+    });
+    let _ = Vec2::ZERO;
+}

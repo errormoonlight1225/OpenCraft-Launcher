@@ -1,1 +1,136 @@
-# OpenCraft-Launcher
+<div align="center">
+
+<img src="assets/logo.svg" width="96" alt="">
+
+# Open Craft Launcher
+
+一个用 Rust 编写、可以用 Lua 插件扩展的 Minecraft 启动器。
+
+Windows · macOS 10.12+ · Linux　|　x64 · arm64
+
+[下载](https://github.com/errormoonlight1225/OpenCraft-Launcher/releases/latest) · [插件开发](docs/PLUGINS.md) · [服务器同步](docs/SERVER_SYNC.md) · [联机服务器](server/README.md)
+
+</div>
+
+![](docs/screenshots/pcl.png)
+
+## 特性
+
+**四种界面布局**：启动器的整体结构（导航、首页、页面切换方式）会跟着布局一起变，而不只是换颜色。
+
+| PCL 风格（默认） | HMCL 风格 |
+| --- | --- |
+| ![](docs/screenshots/pcl.png) | ![](docs/screenshots/hmcl.png) |
+| **Prism 风格** | **BakaXL 风格** |
+| ![](docs/screenshots/prism.png) | ![](docs/screenshots/bakaxl.png) |
+
+每种布局都有浅色 / 深色 / 跟随系统模式，可以自选主题色和背景图，插件还能注册新的主题。
+
+**游戏**
+
+- 下载任意正式版 / 快照 / 远古版本，**内置** Fabric、Quilt、Forge、NeoForge 安装（不需要插件）
+- 自动选择并下载合适的 Java（Mojang 官方运行时，或 Eclipse Temurin）
+- 版本隔离、每个实例独立的内存 / Java / JVM 参数 / 窗口大小 / 自动进服
+- BMCLAPI 镜像（自动 / 官方 / 镜像三种模式），多线程下载，失败重试和哈希校验
+- Modrinth 搜索并安装 Mod、整合包（.mrpack）、资源包、光影，自动处理前置
+- 模组启用 / 禁用、存档备份、导出启动脚本、修复文件
+- 崩溃时自动分析常见原因（内存不足、Java 版本不对、Mod 冲突、缺少前置……）
+- 每个平台的专门优化：G1 GC 调优、Windows 进程优先级、Linux GL 线程优化、Apple Silicon 原生运行
+
+**账户**：微软正版登录（设备码）、离线账户、外置登录（authlib-injector，支持 LittleSkin 等皮肤站和多角色）
+
+**服务器模组同步**：给实例填一个清单地址，每次启动前自动下载 / 更新 / 删除模组，服主改了模组玩家不用手动跟进。见 [docs/SERVER_SYNC.md](docs/SERVER_SYNC.md)。
+
+**OpenCraft 联机**
+
+- P2P 直连优先，连不上自动走中继；房间码 + 密码；大厅和房间聊天
+- 自动发现「对局域网开放」的世界，也可以给专用服务器开房间
+- 默认关闭。不开启时不会连接任何服务器，也不需要登录；第一次开启时需要同意[用户协议](docs/OPENCRAFT_NETWORK_TERMS.md)
+- 服务器程序在 [`server/`](server)，单文件 Node.js，可以自己部署
+
+**插件**
+
+![](docs/screenshots/store.png)
+
+- Lua 5.4 插件，权限和启动器相同：可以改启动参数、添加页面和操作、注册主题、调用 HTTP / 文件 / 进程
+- 插件商店：官方源在本仓库 [`plugin-source/`](plugin-source)，也可以添加第三方源
+- 本地安装文件夹、.zip 或 .ocplugin
+
+**还有**：「千万别点」、「你知道吗」、游戏日志查看器、系统信息、便携模式
+
+## 安装
+
+在 [Releases](https://github.com/errormoonlight1225/OpenCraft-Launcher/releases/latest) 下载对应平台的文件：
+
+| 平台 | 文件 |
+| --- | --- |
+| Windows x64 / arm64 | `OpenCraftLauncher-windows-*.exe`，或 `*-portable.zip`（数据保存在程序旁边） |
+| macOS（Intel 10.12+ / Apple Silicon） | `OpenCraftLauncher-macos-universal.zip`，解压后把 app 拖进「应用程序」。第一次打开请右键 →「打开」 |
+| Linux x64 / arm64 | `OpenCraftLauncher-linux-*.tar.gz` |
+
+Linux 运行需要系统里有 OpenGL 驱动和 `libxkbcommon`（Debian/Ubuntu：`sudo apt install libxkbcommon-x11-0 libgl1`）。
+
+### 数据位置
+
+| | |
+| --- | --- |
+| Windows | `%APPDATA%\OpenCraftLauncher` |
+| macOS | `~/Library/Application Support/OpenCraftLauncher` |
+| Linux | `~/.local/share/OpenCraftLauncher` |
+
+程序旁边放一个名为 `portable` 的空文件即进入便携模式；也可以用环境变量 `OCL_DATA_DIR` 指定目录。游戏目录默认是数据目录下的 `.minecraft`，可以在设置里改成已有的 `.minecraft`。
+
+## 命令行
+
+图形界面之外，启动器也能在终端里使用（适合服务器和脚本）：
+
+```
+opencraft-launcher --list
+opencraft-launcher --install 1.20.1 --loader fabric --name 生存服
+opencraft-launcher --launch 生存服 --offline Steve --server mc.example.com
+opencraft-launcher --sync 生存服
+opencraft-launcher --install-plugin my-plugin.ocplugin
+opencraft-launcher --make-sync-manifest ./server --base-url https://cdn.example.com/pack/
+opencraft-launcher --net-host 25565 --room-name 我的服务器     # 给本机服务器开联机房间
+opencraft-launcher --net-join ABC123                          # 加入房间，输出本地端口
+```
+
+## 从源码构建
+
+需要 Rust 1.85 以上。
+
+```bash
+cargo build --release
+./target/release/opencraft-launcher
+```
+
+微软登录需要一个 Azure 应用的客户端 ID：构建时设置环境变量 `OCL_MS_CLIENT_ID`，或运行时在「设置 → 启动器」中填写。Release 工作流会读取仓库变量 `OCL_MS_CLIENT_ID`。
+
+macOS 10.12 兼容构建：
+
+```bash
+MACOSX_DEPLOYMENT_TARGET=10.12 cargo build --release --target x86_64-apple-darwin
+```
+
+## 发布
+
+推送 `v*` 标签后，GitHub Actions 会构建 Windows x64/arm64、macOS universal（x64 部分最低 10.12）、Linux x64/arm64，并创建 Release。
+
+## 仓库结构
+
+```
+src/core/        启动器核心：下载、安装、Java、加载器、账户、启动、同步
+src/ui/          egui 界面和四种布局
+src/plugins/     Lua 插件运行时和插件源
+src/network.rs   OpenCraft 联机客户端
+src/cli.rs       命令行
+plugin-source/   官方插件源（index.json + 插件）
+server/          OpenCraft 联机服务器（Node.js）
+docs/            文档和协议
+```
+
+## 声明
+
+Open Craft Launcher 不是 Minecraft 官方产品，与 Mojang、Microsoft 无关。界面布局参考了 PCL、HMCL、Prism Launcher、BakaXL 的交互方式，没有使用它们的代码、图片或商标。
+
+[MIT License](LICENSE)

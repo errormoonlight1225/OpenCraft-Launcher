@@ -1,0 +1,1 @@
+{"subtitle":"插件开发示例","tags":["developer"],"featured":false,"homepage":"https://github.com/errormoonlight1225/OpenCraft-Launcher/blob/main/docs/PLUGINS.md","longDescription":"一个只有几十行的示例插件，演示事件监听、通知、存储、「你知道吗」提示和自定义页面。\n\n想写自己的插件？从这个插件的源码开始，参考 docs/PLUGINS.md。","changelog":[{"version":"1.0.0","date":"2026-12-13","notes":["首个版本"]}]}

@@ -50,7 +50,7 @@ where
 pub fn main(args: &[String]) -> Option<i32> {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "Open Craft Launcher {}\n\n  --list\n  --install <mc> [--loader fabric|quilt|forge|neoforge] [--loader-version V] [--name N]\n  --launch <instance> [--offline PLAYER] [--server host:port]\n  --sync <instance>\n  --install-plugin <file.ocplugin|folder>\n  --make-sync-manifest <server dir> [--folders mods,config] [--base-url URL] [--minecraft V] [--server host:port] [--name N]\n  --net-host <mc port> [--room-name N] [--password P] [--net-server URL]\n  --net-join <room code> [--password P] [--net-server URL]\n  --version",
+            "Open Craft Launcher {}\n\n  --list\n  --install <mc> [--loader fabric|quilt|forge|neoforge] [--loader-version V] [--name N]\n  --launch <instance> [--offline PLAYER] [--server host:port]\n  --sync <instance>\n  --install-plugin <file.ocplugin|folder>\n  --make-sync-manifest <server dir> [--folders mods,config] [--base-url URL] [--minecraft V] [--server host:port] [--name N]\n  --remote-session <instance> --address host:port [--player P] [--net-server URL] [--trust]\n  --net-login (--net-user U --net-pass P [--net-register] | --net-mc [account id]) [--net-server URL]\n  --net-host <mc port> [--room-name N] [--password P] [--net-server URL] [login options]\n  --net-join <room code> [--password P] [--net-server URL] [login options]\n  --version",
             core::VERSION
         );
         return Some(0);
@@ -85,6 +85,31 @@ pub fn main(args: &[String]) -> Option<i32> {
             Ok(())
         });
         return Some(if ok { 0 } else { 1 });
+    }
+    if let Some(inst) = arg(args, "--remote-session") {
+        return Some(remote_session(args, &inst));
+    }
+    if args.iter().any(|a| a == "--net-login") {
+        config::update(|c| {
+            if let Some(s) = arg(args, "--net-server") {
+                c.network.server = s;
+            }
+        });
+        return Some(match net_login(args) {
+            Ok(()) if crate::ocauth::logged_in() => {
+                let n = config::get().network;
+                println!("已登录：{} ({})", n.user_name, crate::ocauth::kind_label(&n.user_kind));
+                0
+            }
+            Ok(()) => {
+                eprintln!("缺少登录参数：--net-user/--net-pass 或 --net-mc");
+                1
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                1
+            }
+        });
     }
     if args.iter().any(|a| a == "--net-host" || a == "--net-join") {
         return Some(net(args));
@@ -191,6 +216,82 @@ pub fn main(args: &[String]) -> Option<i32> {
     None
 }
 
+/// OC remote service without a game: behave as if `instance` were connected
+/// to `--address`, answer commands, print what happens. For server owners
+/// testing their plugin, and for our own tests.
+fn remote_session(args: &[String], inst: &str) -> i32 {
+    use crate::remote;
+    if instances::load(inst).is_none() {
+        eprintln!("找不到实例 {inst}");
+        return 1;
+    }
+    let Some(address) = arg(args, "--address") else {
+        eprintln!("需要 --address host:port");
+        return 1;
+    };
+    config::update(|c| {
+        if let Some(s) = arg(args, "--net-server") {
+            c.network.server = s;
+        }
+    });
+    if !remote::enabled() {
+        eprintln!("请先在 设置 → 远程服务 中开启并同意免责声明");
+        return 1;
+    }
+    let player = arg(args, "--player").or_else(|| accounts::selected().map(|a| a.name)).unwrap_or_else(|| "Player".into());
+    let trust = args.iter().any(|a| a == "--trust");
+    crate::plugins::load_all();
+    remote::start_manual(inst, &address, &player);
+    let (mut shown, mut seen) = (String::new(), 0usize);
+    loop {
+        let s = remote::status();
+        let line = format!("state={} server={} allowed={} error={}", s.state, s.server.as_ref().and_then(|v| v["name"].as_str()).unwrap_or("-"), s.allowed, s.error.clone().unwrap_or_default());
+        if line != shown {
+            println!("{line}");
+            shown = line;
+        }
+        for e in s.history.iter().skip(seen) {
+            println!("cmd {} from {} ok={} {}", e.command, e.server, e.ok, e.detail);
+        }
+        seen = s.history.len();
+        if let Some(p) = remote::pending() {
+            let allow = if trust {
+                true
+            } else {
+                print!("信任服务器「{}」({})? [y/N] ", p.name, p.address);
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+                let mut a = String::new();
+                let _ = std::io::stdin().read_line(&mut a);
+                a.trim().eq_ignore_ascii_case("y")
+            };
+            remote::decide(allow);
+        }
+        if s.state == "unregistered" || s.state == "off" {
+            return 2;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Sign in from the command line when login options are given.
+fn net_login(args: &[String]) -> Result<(), String> {
+    if let (Some(u), Some(p)) = (arg(args, "--net-user"), arg(args, "--net-pass")) {
+        if args.iter().any(|a| a == "--net-register") {
+            crate::ocauth::register(&u, &p)
+        } else {
+            crate::ocauth::login(&u, &p)
+        }
+    } else if args.iter().any(|a| a == "--net-mc") {
+        let id = match arg(args, "--net-mc").filter(|v| !v.starts_with("--")) {
+            Some(id) => id,
+            None => core::accounts::selected().map(|a| a.id).ok_or("没有选中的账户")?,
+        };
+        crate::ocauth::login_minecraft(&id)
+    } else {
+        Ok(())
+    }
+}
+
 /// Headless OpenCraft network: host a room for a local server, or join one.
 fn net(args: &[String]) -> i32 {
     use crate::network;
@@ -198,15 +299,29 @@ fn net(args: &[String]) -> i32 {
         c.network.enabled = true;
         c.network.accepted_terms = c.network.accepted_terms.max(network::TERMS_VERSION);
         if let Some(s) = arg(args, "--net-server") {
+            if s != c.network.server {
+                c.network.token.clear();
+            }
             c.network.server = s;
         }
     });
+    if let Err(e) = net_login(args) {
+        eprintln!("登录失败：{e}");
+        return 1;
+    }
+    if !crate::ocauth::logged_in() {
+        eprintln!("联机需要登录：加上 --net-user U --net-pass P（或 --net-mc）");
+        return 1;
+    }
     network::connect();
     let wait_online = || {
         for _ in 0..100 {
             let s = network::state();
             if s.status == "online" {
                 return true;
+            }
+            if !crate::ocauth::logged_in() {
+                break;
             }
             std::thread::sleep(Duration::from_millis(100));
         }

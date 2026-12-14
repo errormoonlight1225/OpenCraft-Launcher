@@ -1,0 +1,18 @@
+name: OpenCraftRemote
+version: '${version}'
+main: dev.opencraft.remote.paper.OcRemotePlugin
+api-version: '1.20'
+description: OC remote service for Open Craft Launcher players (mod list, mod install, anti-cheat self check, messages)
+website: https://github.com/errormoonlight1225/OpenCraft-Launcher
+commands:
+  oc:
+    description: OpenCraft Remote
+    usage: /oc help
+    permission: opencraft.remote.admin
+permissions:
+  opencraft.remote.admin:
+    description: Use /oc
+    default: op
+  opencraft.remote.notify:
+    description: Receive anti-cheat notices
+    default: op

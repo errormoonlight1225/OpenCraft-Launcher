@@ -42,6 +42,8 @@ pub struct Config {
     pub plugin_sources: Vec<String>,
     pub disabled_plugins: Vec<String>,
     pub network: NetworkConfig,
+    /// OC remote service (servers sending commands to the launcher).
+    pub remote: RemoteConfig,
     /// Prism layout: theme / icon theme / background cat (like Prism's
     /// Settings → Launcher → User Interface).
     pub prism: PrismConfig,
@@ -80,11 +82,46 @@ pub struct NetworkConfig {
     pub server: String,
     pub nickname: String,
     pub force_relay: bool,
+    /// OC session token (from /api/auth/*); empty = not signed in
+    pub token: String,
+    /// Signed-in account: display name and kind (oc | mojang | ygg)
+    pub user_name: String,
+    pub user_kind: String,
+}
+
+/// OC remote service settings. Off by default; the player accepts the
+/// disclaimer, picks which kinds of commands are allowed, and trusts servers
+/// one by one.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemoteConfig {
+    pub enabled: bool,
+    pub accepted_disclaimer: u32,
+    /// Allowed permissions, see `remote::PERMS`.
+    pub perms: Vec<String>,
+    /// Servers the player answered for: id → allowed or not.
+    pub servers: Vec<RemoteServer>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct RemoteServer {
+    pub id: String,
+    pub name: String,
+    pub address: String,
+    pub allow: bool,
+    pub since: u64,
+}
+
+impl Default for RemoteConfig {
+    fn default() -> Self {
+        Self { enabled: false, accepted_disclaimer: 0, perms: vec!["mods.read".into(), "anticheat".into(), "resourcepacks".into()], servers: vec![] }
+    }
 }
 
 impl Default for NetworkConfig {
     fn default() -> Self {
-        Self { enabled: false, accepted_terms: 0, server: String::new(), nickname: String::new(), force_relay: false }
+        Self { enabled: false, accepted_terms: 0, server: String::new(), nickname: String::new(), force_relay: false, token: String::new(), user_name: String::new(), user_kind: String::new() }
     }
 }
 
@@ -117,6 +154,7 @@ impl Default for Config {
             plugin_sources: vec![OFFICIAL_SOURCE.into()],
             disabled_plugins: vec![],
             network: NetworkConfig::default(),
+            remote: RemoteConfig::default(),
             prism: PrismConfig::default(),
             tips: true,
             background: String::new(),
@@ -130,10 +168,7 @@ static CFG: OnceLock<RwLock<Config>> = OnceLock::new();
 
 fn cell() -> &'static RwLock<Config> {
     CFG.get_or_init(|| {
-        let c: Config = std::fs::read_to_string(super::paths::config_file())
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let c: Config = std::fs::read_to_string(super::paths::config_file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         super::paths::set_game(if c.game_dir.is_empty() { None } else { Some(c.game_dir.clone().into()) });
         RwLock::new(c)
     })

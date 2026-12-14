@@ -8,6 +8,7 @@ mod more;
 mod netpage;
 mod plugins;
 pub mod prism;
+mod remotepage;
 mod settings;
 pub mod theme;
 pub mod widgets;
@@ -93,6 +94,7 @@ pub struct App {
     pub settings: settings::State,
     pub plugins: plugins::State,
     pub net: netpage::State,
+    pub remote: remotepage::State,
     pub more: more::State,
     pub prank: Prank,
     pub tip: usize,
@@ -167,8 +169,25 @@ impl App {
             crate::network::connect();
         }
         let tip = (platform::now_ms() / 1000) as usize;
+        // Debug builds: pretend the game joined a server (UI testing).
+        #[cfg(debug_assertions)]
+        if let Ok(v) = std::env::var("OCL_REMOTE_TEST") {
+            if let Some((inst, addr)) = v.split_once('|') {
+                crate::remote::start_manual(inst, addr, "Steve");
+            }
+        }
+        // Handy for documentation screenshots.
+        let page = match std::env::var("OCL_START_PAGE").as_deref() {
+            Ok("network") => Page::Network,
+            Ok("settings") => Page::Settings,
+            Ok("more") => Page::More,
+            Ok("download") => Page::Download,
+            Ok("accounts") => Page::Accounts,
+            Ok("plugins") => Page::Plugins,
+            _ => Page::Home,
+        };
         App {
-            page: Page::Home,
+            page,
             history: vec![],
             theme,
             system_dark,
@@ -183,6 +202,7 @@ impl App {
             settings: Default::default(),
             plugins: Default::default(),
             net: Default::default(),
+            remote: Default::default(),
             more: Default::default(),
             prank: Prank::default(),
             tip,
@@ -333,6 +353,7 @@ impl eframe::App for App {
         self.draw_tasks(&ctx);
         self.draw_toasts(&ctx);
         self.draw_confirm(&ctx);
+        self.draw_remote_prompt(&ctx);
         more::draw_prank_overlay(self, &ctx);
         if !config::get().native_titlebar {
             resize_edges(&ctx, full);
@@ -931,6 +952,47 @@ impl App {
                 ui.add_space(6.0);
             }
         });
+    }
+
+    /// A server asks to use the OC remote service: trust it or not.
+    fn draw_remote_prompt(&mut self, ctx: &egui::Context) {
+        let Some(p) = crate::remote::pending() else { return };
+        let t = self.theme.clone();
+        let perms = core::config::get().remote.perms;
+        let mut result = None;
+        egui::Modal::new(egui::Id::unique("remote-trust")).show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(ph::BROADCAST).size(22.0).color(t.accent));
+                ui.heading("OC 远程服务请求");
+            });
+            ui.add_space(6.0);
+            ui.label(RichText::new(format!("服务器「{}」({}) 想要向启动器发送指令。", p.name, p.address)).strong());
+            ui.add_space(4.0);
+            ui.label("信任后，它可以：");
+            ui.label(widgets::weak(&t, "· 显示消息、获取启动器信息"));
+            for (k, label, _) in crate::remote::PERMS {
+                if perms.iter().any(|x| x == k) {
+                    let warn = *k == "mods.write";
+                    let text = format!("· {label}{}", if warn { "（会在你的电脑上运行代码）" } else { "" });
+                    ui.label(if warn { RichText::new(text).color(t.warn) } else { widgets::weak(&t, text) });
+                }
+            }
+            ui.add_space(4.0);
+            ui.label(widgets::weak(&t, "可在 设置 → 远程服务 中修改权限或撤销信任。"));
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if widgets::primary(ui, &t, "信任此服务器").clicked() {
+                    result = Some(true);
+                }
+                if ui.button("拒绝").clicked() {
+                    result = Some(false);
+                }
+            });
+        });
+        if let Some(ok) = result {
+            crate::remote::decide(ok);
+        }
     }
 
     fn draw_confirm(&mut self, ctx: &egui::Context) {

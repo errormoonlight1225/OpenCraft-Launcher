@@ -22,7 +22,8 @@ use std::time::{Duration, Instant};
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
 
-pub const TERMS_VERSION: u32 = 1;
+/// Bumped when the terms change; users accept again. v2: accounts / sign-in.
+pub const TERMS_VERSION: u32 = 2;
 const LAN_GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 2, 60);
 const LAN_PORT: u16 = 4445;
 const HANDSHAKE: &str = "OCL1";
@@ -165,8 +166,10 @@ pub fn send(msg: Value) -> Result<(), String> {
 
 pub fn can_connect() -> bool {
     let n = config::get().network;
-    n.enabled && n.accepted_terms >= TERMS_VERSION
+    n.enabled && n.accepted_terms >= TERMS_VERSION && !n.token.is_empty()
 }
+
+const LOGIN_EXPIRED: &str = "__login_expired__";
 
 /// Start (or restart) the control connection with automatic reconnects.
 pub fn connect() {
@@ -190,6 +193,17 @@ pub fn connect() {
             repaint();
             let r = run_connection(gen);
             teardown_room();
+            if r.as_ref().err().map(|e| e == LOGIN_EXPIRED).unwrap_or(false) {
+                crate::ocauth::clear();
+                let mut s = net().state.lock().unwrap();
+                s.status = "error".into();
+                s.error = Some("登录已失效，请重新登录".into());
+                s.room = None;
+                s.role = None;
+                *net().out.lock().unwrap() = None;
+                repaint();
+                break;
+            }
             {
                 let mut s = net().state.lock().unwrap();
                 s.room = None;
@@ -233,7 +247,8 @@ pub fn disconnect() {
 fn run_connection(gen: u64) -> Result<(), String> {
     let url = server_url()?;
     let mut ws = ws_connect(&url)?;
-    ws.send(Message::text(json!({"t": "hello", "v": 1, "nick": nick(), "client": format!("ocl-rs/{}", crate::core::VERSION)}).to_string())).map_err(|e| e.to_string())?;
+    let token = config::get().network.token;
+    ws.send(Message::text(json!({"t": "hello", "v": 2, "token": token, "nick": nick(), "client": format!("ocl-rs/{}", crate::core::VERSION)}).to_string())).map_err(|e| e.to_string())?;
     set_timeout(&mut ws, Duration::from_millis(50));
     let (tx, rx): (Sender<String>, Receiver<String>) = channel();
     *net().out.lock().unwrap() = Some(tx);
@@ -249,6 +264,7 @@ fn run_connection(gen: u64) -> Result<(), String> {
                     on_message(m);
                 }
             }
+            Ok(Message::Close(Some(c))) if u16::from(c.code) == 4003 => return Err(LOGIN_EXPIRED.into()),
             Ok(Message::Close(c)) => return Err(c.map(|c| c.reason.to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "服务器关闭了连接".into())),
             Ok(_) => {}
             Err(e) if is_timeout(&e) => {}
@@ -541,7 +557,9 @@ fn start_tunnel(port: u16, secret: String, alive: Arc<AtomicBool>) -> std::io::R
                     std::thread::spawn(move || {
                         let _ = sock.set_nonblocking(false);
                         let _ = sock.set_nodelay(true);
-                        let Some((line, rest)) = read_line(&mut sock) else { return };
+                        let Some((line, rest)) = read_line(&mut sock) else {
+                            return;
+                        };
                         let mut parts = line.split(' ');
                         let magic = parts.next().unwrap_or("");
                         let sec = parts.next().unwrap_or("");
@@ -556,7 +574,9 @@ fn start_tunnel(port: u16, secret: String, alive: Arc<AtomicBool>) -> std::io::R
                         if magic != HANDSHAKE {
                             return;
                         }
-                        let Ok(mut mc) = TcpStream::connect(("127.0.0.1", port)) else { return };
+                        let Ok(mut mc) = TcpStream::connect(("127.0.0.1", port)) else {
+                            return;
+                        };
                         let _ = mc.set_nodelay(true);
                         let _ = sock.write_all(b"OK\n");
                         if !rest.is_empty() {
@@ -698,8 +718,12 @@ fn accept_relay(sid: &str, key: &str) {
     };
     let Ok(url) = relay_url(sid, key) else { return };
     let Ok(mut ws) = ws_connect(&url) else { return };
-    let Ok(pending) = wait_paired(&mut ws) else { return };
-    let Ok(mc) = TcpStream::connect(("127.0.0.1", port)) else { return };
+    let Ok(pending) = wait_paired(&mut ws) else {
+        return;
+    };
+    let Ok(mc) = TcpStream::connect(("127.0.0.1", port)) else {
+        return;
+    };
     let _ = mc.set_nodelay(true);
     pipe_ws_tcp(ws, mc, pending, alive);
 }
@@ -788,7 +812,9 @@ fn start_guest(host_id: String, offer: Value) {
             }
         }
     }
-    let Ok(listener) = TcpListener::bind("127.0.0.1:0") else { return };
+    let Ok(listener) = TcpListener::bind("127.0.0.1:0") else {
+        return;
+    };
     let local_port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
     {
         let mut s = net().state.lock().unwrap();
@@ -863,20 +889,28 @@ fn open_upstream(g: Arc<Guest>, client: TcpStream) {
     if send(json!({"t": "relay:request", "to": g.host_id, "req": req})).is_err() {
         return;
     }
-    let Ok(m) = rx.recv_timeout(Duration::from_secs(10)) else { return };
+    let Ok(m) = rx.recv_timeout(Duration::from_secs(10)) else {
+        return;
+    };
     if m["t"] == "error" {
         return;
     }
-    let Ok(url) = relay_url(m["sid"].as_str().unwrap_or(""), m["key"].as_str().unwrap_or("")) else { return };
+    let Ok(url) = relay_url(m["sid"].as_str().unwrap_or(""), m["key"].as_str().unwrap_or("")) else {
+        return;
+    };
     let Ok(mut ws) = ws_connect(&url) else { return };
-    let Ok(pending) = wait_paired(&mut ws) else { return };
+    let Ok(pending) = wait_paired(&mut ws) else {
+        return;
+    };
     // Data from the host that raced the paired notice goes to the client first.
     pipe_ws_tcp(ws, client, pending, g.alive.clone());
 }
 
 fn start_announcer(port: u16, name: String, alive: Arc<AtomicBool>) {
     std::thread::spawn(move || {
-        let Ok(sock) = UdpSocket::bind("0.0.0.0:0") else { return };
+        let Ok(sock) = UdpSocket::bind("0.0.0.0:0") else {
+            return;
+        };
         let _ = sock.set_multicast_ttl_v4(1);
         let _ = sock.set_multicast_loop_v4(true);
         let payload = format!("[MOTD]§b[OpenCraft]§r {}[/MOTD][AD]{port}[/AD]", name.replace(['[', ']'], ""));

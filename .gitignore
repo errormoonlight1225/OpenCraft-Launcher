@@ -1,5 +1,10 @@
-/target
 /dist
+/target
 *.part
-server/node_modules
 .DS_Store
+server/data/
+server/node_modules/
+server-plugins/.gradle/
+server-plugins/build/
+server-plugins/*/build/
+server-plugins/*/run/

@@ -468,6 +468,23 @@ fn start(p: &mut Plugin) -> mlua::Result<()> {
         )?;
         oc.set("ui", ui)?;
 
+        // OC remote service: handle custom commands sent by servers.
+        lua.set_named_registry_value("oc_remote", lua.create_table()?)?;
+        let remote = lua.create_table()?;
+        remote.set(
+            "on",
+            lua.create_function(|lua, (cmd, f): (String, Function)| {
+                let ok = regex::Regex::new(r"^[a-z][a-z0-9_.:-]{0,47}$").unwrap().is_match(&cmd);
+                if !ok || crate::remote::perm_for(&cmd) != Some("plugins") {
+                    return Err(mlua::Error::external(format!("无效或保留的远程指令名：{cmd}")));
+                }
+                let t: Table = lua.named_registry_value("oc_remote")?;
+                t.set(cmd, f)?;
+                Ok(())
+            })?,
+        )?;
+        oc.set("remote", remote)?;
+
         g.set("oc", oc)?;
     }
 
@@ -536,6 +553,42 @@ pub fn emit(event: &str, ctx: &mut Value) {
             toast(format!("插件 {id} 处理 {event} 出错：{e}"), ToastKind::Error);
         }
     }
+}
+
+/// Remote-service commands registered with `oc.remote.on`.
+pub fn remote_commands() -> Vec<String> {
+    let mut out = vec![];
+    for p in list() {
+        let g = p.lock().unwrap();
+        let Some(lua) = g.lua.as_ref().filter(|_| g.enabled) else { continue };
+        if let Ok(t) = lua.named_registry_value::<Table>("oc_remote") {
+            for (k, _) in t.pairs::<String, Function>().flatten() {
+                out.push(k);
+            }
+        }
+    }
+    out
+}
+
+/// Run a remote-service command a plugin registered. None: nobody handles it.
+pub fn run_remote(command: &str, args: &Value, ctx: &Value) -> Option<Result<Value, String>> {
+    for p in list() {
+        let lua = {
+            let g = p.lock().unwrap();
+            match &g.lua {
+                Some(l) if g.enabled => l.clone(),
+                _ => continue,
+            }
+        };
+        let f: Option<Function> = lua.named_registry_value::<Table>("oc_remote").ok().and_then(|t| t.get(command).ok());
+        let Some(f) = f else { continue };
+        let r = (|| {
+            let ret: LuaValue = f.call((json_to_lua(&lua, args)?, json_to_lua(&lua, ctx)?))?;
+            Ok::<_, mlua::Error>(lua_to_json(&lua, ret))
+        })();
+        return Some(r.map_err(|e| e.to_string().lines().next().unwrap_or("").chars().take(300).collect()));
+    }
+    None
 }
 
 /// All pages contributed by plugins: (plugin id, page id, title, icon).

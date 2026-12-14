@@ -5,8 +5,10 @@
 mod cli;
 mod core;
 mod network;
+mod ocauth;
 mod p2p;
 mod plugins;
+mod remote;
 mod ui;
 
 fn init_logging() {
@@ -42,6 +44,7 @@ fn main() {
     }
     init_logging();
     core::net::init_tls();
+    remote::init();
     let args: Vec<String> = std::env::args().collect();
     if let Some(code) = cli::main(&args) {
         std::process::exit(code);

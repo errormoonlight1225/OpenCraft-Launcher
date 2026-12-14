@@ -1,0 +1,24 @@
+plugins {
+    id 'java'
+}
+
+base { archivesName = 'OpenCraftRemote-paper' }
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://repo.papermc.io/repository/maven-public/' }
+}
+
+dependencies {
+    // 1.20.1 API: the plugin runs on Paper / Spigot 1.20.1 and newer (Gson ships with the server).
+    compileOnly 'io.papermc.paper:paper-api:1.20.1-R0.1-SNAPSHOT'
+}
+
+sourceSets.main.java.srcDir '../common/src/main/java'
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.release = 17 }
+
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('plugin.yml') { expand version: project.version }
+}

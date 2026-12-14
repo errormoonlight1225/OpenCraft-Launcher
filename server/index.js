@@ -6,9 +6,12 @@
  *   GET  /            health / info (JSON)
  *   WS   /ws          control channel (JSON messages, see PROTOCOL below)
  *   WS   /relay/:sid  one relayed TCP stream; both peers connect with their key
+ *   /api/auth/*       sign in: OC accounts and Minecraft (Microsoft / authlib-injector) accounts, see auth.js
+ *   /api/remote/*     OC remote service HTTP API, see remote.js
+ *   WS   /remote      OC remote service channel for launchers
  *
- * The server stores nothing on disk. Everything (users, rooms, recent chat)
- * lives in memory and disappears on restart.
+ * Accounts, sessions and remote-service servers are saved to
+ * $OCN_DATA_DIR/ocn.json. Rooms, relays and chat live in memory only.
  *
  * Environment:
  *   PORT                 listen port (default 7650)
@@ -18,12 +21,18 @@
  *   OCN_MAX_RELAYS       concurrent relayed streams (default 500)
  *   OCN_RELAY_KBPS       per-stream relay limit in KiB/s (default 0 = unlimited)
  *   OCN_TRUST_PROXY=1    use X-Forwarded-For for the observed address
+ *   OCN_DATA_DIR         where accounts are stored (default ./data)
+ *   OCN_REQUIRE_LOGIN=0  allow the multiplayer service without signing in
+ *   OCN_ALLOW_REGISTER=0 disable OC account registration
+ *   OCN_ALLOW_MOJANG=0   refuse Microsoft account sign-in
+ *   OCN_YGG_HOSTS        comma-separated authlib-injector hosts to accept (default: any https)
  *
  * UDP on the same port answers STUN Binding requests (used for P2P hole
  * punching). Open the port for UDP as well as TCP.
  *
  * PROTOCOL (client → server)
- *   hello        { v, nick, client }                      → welcome { id, nick, addr, server, motd, history }
+ *   hello        { v, token, client }                     → welcome { id, nick, user, addr, server, motd, history }
+ *                (token from /api/auth/*; nick is the account name)
  *   ping         {}                                       → pong
  *   chat         { room?, text }                          → chat broadcast { from, room, text, ts }
  *   room:create  { name, mc, mode?, public, password? }   → room:created { room }
@@ -35,6 +44,7 @@
  *   relay:request{ to }                                   → relay:ready { sid, key } / host: relay:incoming { sid, key, from }
  */
 const http = require('http');
+const { Readable } = require('stream');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 
@@ -46,7 +56,14 @@ const MAX_CLIENTS = Number(process.env.OCN_MAX_CLIENTS) || 5000;
 const MAX_RELAYS = Number(process.env.OCN_MAX_RELAYS) || 500;
 const RELAY_KBPS = Number(process.env.OCN_RELAY_KBPS) || 0;
 const TRUST_PROXY = process.env.OCN_TRUST_PROXY === '1';
-const PROTOCOL = 1;
+const PROTOCOL = 2;
+const REQUIRE_LOGIN = process.env.OCN_REQUIRE_LOGIN !== '0';
+const path = require('path');
+const { Store } = require('./store');
+const { createAuth } = require('./auth');
+const { createRemote } = require('./remote');
+const store = new Store(process.env.OCN_DATA_DIR === '' ? null : path.join(process.env.OCN_DATA_DIR || path.join(__dirname, 'data'), 'ocn.json'), {});
+const auth = createAuth(store);
 
 const clients = new Map(); // id -> client
 const rooms = new Map(); // code -> room
@@ -71,7 +88,7 @@ const clean = (s, max) =>
 function send(c, msg) {
   if (c.ws.readyState === 1) c.ws.send(JSON.stringify(msg));
 }
-const pub = (c) => ({ id: c.id, nick: c.nick });
+const pub = (c) => ({ id: c.id, nick: c.nick, kind: c.user ? c.user.kind : null });
 function roomInfo(r, withMembers) {
   const host = clients.get(r.host);
   return {
@@ -259,17 +276,22 @@ function pairRelay(relay) {
   }
 }
 
-const server = http.createServer((req, res) => {
+const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+const remote = createRemote(store, auth, wss);
+
+async function onRequest(req, res) {
   if (req.url === '/' || req.url === '/health') {
     res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
-    res.end(JSON.stringify({ name: NAME, protocol: PROTOCOL, online: clients.size, rooms: rooms.size, relays: relays.size }));
+    res.end(JSON.stringify({ name: NAME, protocol: PROTOCOL, online: clients.size, rooms: rooms.size, relays: relays.size, login: REQUIRE_LOGIN, remote: true }));
     return;
   }
+  const ip = observedAddr(req);
+  if (await auth.handle(req, res, ip)) return;
+  if (await remote.handle(req, res)) return;
   res.writeHead(404);
   res.end();
-});
-
-const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+}
+const server = http.createServer(onRequest);
 
 function observedAddr(req) {
   let ip = req.socket.remoteAddress || '';
@@ -278,10 +300,41 @@ function observedAddr(req) {
 }
 
 server.on('upgrade', (req, socket, head) => {
+  if (String(req.headers.upgrade || '').toLowerCase() !== 'websocket') {
+    // e.g. "Upgrade: h2c" from Java's HttpClient: ignore the upgrade and answer over HTTP/1.1.
+    // Node does not parse the body of an upgrade request: read it from the socket
+    // ourselves and hand the handler a stream that carries the request's fields.
+    const len = Number(req.headers['content-length'] || 0);
+    if (!(len >= 0 && len <= 1024 * 1024)) return socket.destroy();
+    const res = new http.ServerResponse(req);
+    res.shouldKeepAlive = false;
+    res.assignSocket(socket);
+    res.on('finish', () => {
+      res.detachSocket(socket);
+      socket.end();
+    });
+    let body = head;
+    const go = () => {
+      socket.removeAllListeners('data');
+      const r = Readable.from(body.length ? [body.subarray(0, len)] : []);
+      Object.assign(r, { method: req.method, url: req.url, headers: req.headers, socket });
+      onRequest(r, res).catch(() => socket.destroy());
+    };
+    if (body.length >= len) return go();
+    socket.on('data', (d) => {
+      body = Buffer.concat([body, d]);
+      if (body.length >= len) go();
+    });
+    return;
+  }
   const url = new URL(req.url, 'http://x');
   if (url.pathname === '/ws') {
     if (clients.size >= MAX_CLIENTS) return socket.destroy();
     wss.handleUpgrade(req, socket, head, (ws) => onControl(ws, req));
+    return;
+  }
+  if (url.pathname === '/remote') {
+    wss.handleUpgrade(req, socket, head, (ws) => remote.onClient(ws));
     return;
   }
   const m = url.pathname.match(/^\/relay\/([0-9a-f]{16})$/);
@@ -326,11 +379,14 @@ function onControl(ws, req) {
     if (!m || typeof m.t !== 'string') return;
     if (!c.ready) {
       if (m.t !== 'hello') return ws.close(4001, 'hello first');
-      c.nick = clean(m.nick, 24) || 'Player';
+      const user = auth.verify(m.token);
+      if (REQUIRE_LOGIN && !user) return ws.close(4003, 'login required');
+      c.user = user ? auth.pub(user) : null;
+      c.nick = user ? user.name : clean(m.nick, 24) || 'Player';
       c.client = clean(m.client, 40);
       c.ready = true;
       clients.set(c.id, c);
-      send(c, { t: 'welcome', id: c.id, nick: c.nick, addr: c.addr, server: NAME, motd: MOTD, protocol: PROTOCOL, history: lobby.slice(-30), online: clients.size });
+      send(c, { t: 'welcome', id: c.id, nick: c.nick, user: c.user, addr: c.addr, server: NAME, motd: MOTD, protocol: PROTOCOL, history: lobby.slice(-30), online: clients.size });
       return;
     }
     const fn = handlers[m.t];
@@ -392,8 +448,14 @@ stun.on('message', (msg, rinfo) => {
 stun.on('error', (e) => console.warn('[ocn] STUN disabled:', e.message));
 
 if (require.main === module) {
+  for (const sig of ['SIGINT', 'SIGTERM']) {
+    process.on(sig, () => {
+      store.flush();
+      process.exit(0);
+    });
+  }
   server.listen(PORT, HOST, () => console.log(`[ocn] ${NAME} listening on ${HOST}:${PORT}`));
   stun.bind(PORT, HOST.includes(':') ? '0.0.0.0' : HOST, () => console.log(`[ocn] STUN on udp ${PORT}`));
 }
 
-module.exports = { server, clients, rooms, relays, stunResponse };
+module.exports = { server, clients, rooms, relays, stunResponse, store, auth, remote };

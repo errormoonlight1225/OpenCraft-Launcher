@@ -78,31 +78,34 @@ pub fn project_versions(id: &str, mc: Option<&str>, loader: Option<&str>) -> Res
         url.push_str(&format!("loaders={}&", net::url_encode(&format!("[\"{l}\"]"))));
     }
     let j = net::get_json(&url)?;
-    Ok(j.as_array()
-        .cloned()
-        .unwrap_or_default()
-        .iter()
-        .map(|v| {
-            let files = v["files"].as_array().cloned().unwrap_or_default();
-            let f = files.iter().find(|f| f["primary"].as_bool().unwrap_or(false)).or(files.first()).cloned().unwrap_or(Value::Null);
-            ProjectVersion {
-                id: v["id"].as_str().unwrap_or_default().into(),
-                name: v["name"].as_str().unwrap_or_default().into(),
-                number: v["version_number"].as_str().unwrap_or_default().into(),
-                game_versions: v["game_versions"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
-                loaders: v["loaders"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
-                kind: v["version_type"].as_str().unwrap_or("release").into(),
-                file_url: f["url"].as_str().unwrap_or_default().into(),
-                file_name: f["filename"].as_str().unwrap_or_default().into(),
-                sha1: f["hashes"]["sha1"].as_str().map(String::from),
-                size: f["size"].as_u64().unwrap_or(0),
-                deps: v["dependencies"]
-                    .as_array()
-                    .map(|a| a.iter().filter(|d| d["dependency_type"] == "required").filter_map(|d| d["project_id"].as_str().map(String::from)).collect())
-                    .unwrap_or_default(),
-            }
-        })
-        .collect())
+    Ok(j.as_array().cloned().unwrap_or_default().iter().map(parse_version).collect())
+}
+
+/// One version by its Modrinth version id.
+pub fn version(id: &str) -> Result<ProjectVersion> {
+    let j = net::get_json(&format!("{API}/version/{}", net::url_encode(id)))?;
+    if j["id"].as_str().is_none() {
+        return Err("找不到这个 Modrinth 版本".into());
+    }
+    Ok(parse_version(&j))
+}
+
+fn parse_version(v: &Value) -> ProjectVersion {
+    let files = v["files"].as_array().cloned().unwrap_or_default();
+    let f = files.iter().find(|f| f["primary"].as_bool().unwrap_or(false)).or(files.first()).cloned().unwrap_or(Value::Null);
+    ProjectVersion {
+        id: v["id"].as_str().unwrap_or_default().into(),
+        name: v["name"].as_str().unwrap_or_default().into(),
+        number: v["version_number"].as_str().unwrap_or_default().into(),
+        game_versions: v["game_versions"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
+        loaders: v["loaders"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
+        kind: v["version_type"].as_str().unwrap_or("release").into(),
+        file_url: f["url"].as_str().unwrap_or_default().into(),
+        file_name: f["filename"].as_str().unwrap_or_default().into(),
+        sha1: f["hashes"]["sha1"].as_str().map(String::from),
+        size: f["size"].as_u64().unwrap_or(0),
+        deps: v["dependencies"].as_array().map(|a| a.iter().filter(|d| d["dependency_type"] == "required").filter_map(|d| d["project_id"].as_str().map(String::from)).collect()).unwrap_or_default(),
+    }
 }
 
 fn folder_for(kind: &str) -> &'static str {
@@ -167,10 +170,7 @@ pub fn install_mrpack(file: &std::path::Path, name: &str, task: &Task) -> Result
     instances::update(&id, |s| s.isolation = Some(true))?;
     let dir = paths::version_dir(&id);
     task.stage("下载整合包文件");
-    let items: Vec<net::Download> = sync::mrpack_files(&index)
-        .into_iter()
-        .filter_map(|(p, u, sha1, size)| paths::safe_join(&dir, &p).map(|t| net::Download { url: u, path: t, sha1, size }))
-        .collect();
+    let items: Vec<net::Download> = sync::mrpack_files(&index).into_iter().filter_map(|(p, u, sha1, size)| paths::safe_join(&dir, &p).map(|t| net::Download { url: u, path: t, sha1, size })).collect();
     net::download_all(items, Some(task))?;
     for (p, data) in overrides {
         if let Some(t) = paths::safe_join(&dir, &p) {

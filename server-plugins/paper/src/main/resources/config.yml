@@ -1,0 +1,24 @@
+# OpenCraft Remote — OC 远程服务
+#
+# 1. 在 Open Craft Launcher 的「设置 → 远程服务 → 我是服务器主」登记本服务器（需要 OC 账号）。
+# 2. 执行 /oc claim <验证码>（或把验证码写进 MOTD），回到启动器点「验证」，得到 API 密钥。
+# 3. 把 OpenCraft 服务器地址和密钥填到下面，执行 /oc reload，然后 /oc claim clear。
+#
+# 只有开启了 OC 远程服务、并信任本服务器的玩家才会响应指令；他们也可以只允许部分指令。
+
+# OpenCraft 联机服务器地址（与启动器里填写的相同，ws:// 或 https:// 均可）
+url: ""
+# API 密钥（ocs_ 开头）
+key: ""
+# 临时追加到 MOTD 的验证码（用 /oc claim 设置）
+claim: ""
+
+# 玩家进入时运行反作弊自查，有可疑项时通知管理员（opencraft.remote.notify）
+scan-on-join: false
+# 自查发现可疑项时踢出玩家（需要 scan-on-join）
+kick-on-flagged: false
+# 踢出没有连接远程服务的玩家（只适合要求所有人使用 Open Craft Launcher 的服务器）
+require-remote: false
+# 进入后等待多少秒再检查
+join-delay: 5
+kick-message: "请在 Open Craft Launcher 中开启 OC 远程服务并信任本服务器后再进入"

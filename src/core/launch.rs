@@ -21,6 +21,10 @@ pub enum Level {
 pub struct GameProcess {
     pub id: u64,
     pub instance: String,
+    /// Player name the game was started with.
+    pub player: String,
+    /// Server given on the command line (quick play), if any.
+    pub server: Option<String>,
     pub pid: u32,
     pub started: u64,
     child: Mutex<Option<Child>>,
@@ -46,6 +50,22 @@ pub struct CrashReport {
     pub reasons: Vec<String>,
     pub report_file: Option<PathBuf>,
     pub tail: Vec<String>,
+}
+
+/// Something that wants to see game output as it arrives (line = None: the game exited).
+type LineObserver = Box<dyn Fn(&Arc<GameProcess>, Option<&str>) + Send + Sync>;
+static OBSERVERS: OnceLock<Mutex<Vec<LineObserver>>> = OnceLock::new();
+
+pub fn observe(f: impl Fn(&Arc<GameProcess>, Option<&str>) + Send + Sync + 'static) {
+    OBSERVERS.get_or_init(|| Mutex::new(vec![])).lock().unwrap().push(Box::new(f));
+}
+
+fn notify(gp: &Arc<GameProcess>, line: Option<&str>) {
+    if let Some(o) = OBSERVERS.get() {
+        for f in o.lock().unwrap().iter() {
+            f(gp, line);
+        }
+    }
 }
 
 static PROCS: OnceLock<Mutex<Vec<Arc<GameProcess>>>> = OnceLock::new();
@@ -167,6 +187,7 @@ pub struct Prepared {
     pub args: Vec<String>,
     pub cwd: PathBuf,
     pub env: Vec<(String, String)>,
+    pub player: String,
 }
 
 /// Install everything and build the command line for an instance.
@@ -351,7 +372,7 @@ pub fn prepare(id: &str, opts: &Options, task: Option<&Task>) -> Result<Prepared
         env.push(("__GL_THREADED_OPTIMIZATIONS".into(), "1".into()));
         env.push(("mesa_glthread".into(), "true".into()));
     }
-    Ok(Prepared { java: java_bin, args, cwd: game_dir, env })
+    Ok(Prepared { java: java_bin, args, cwd: game_dir, env, player: auth.name.clone() })
 }
 
 fn classify(line: &str) -> Level {
@@ -423,14 +444,7 @@ impl Log4jXml {
             self.in_event = false;
             let ts: u64 = xml_attr(&self.head, "timestamp").parse().unwrap_or(0);
             let secs = (ts / 1000) % 86400;
-            let prefix = format!(
-                "[{:02}:{:02}:{:02}] [{}/{}]: ",
-                secs / 3600,
-                secs / 60 % 60,
-                secs % 60,
-                xml_attr(&self.head, "thread"),
-                xml_attr(&self.head, "level")
-            );
+            let prefix = format!("[{:02}:{:02}:{:02}] [{}/{}]: ", secs / 3600, secs / 60 % 60, secs % 60, xml_attr(&self.head, "thread"), xml_attr(&self.head, "level"));
             let body = std::mem::take(&mut self.body);
             let mut out = vec![];
             for (n, l) in body.trim_end().lines().enumerate() {
@@ -465,6 +479,8 @@ pub fn launch(id: &str, opts: Options, task: &Task) -> Result<Arc<GameProcess>> 
     let gp = Arc::new(GameProcess {
         id: SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
         instance: id.to_string(),
+        player: p.player.clone(),
+        server: opts.server.clone(),
         pid,
         started: platform::now_ms(),
         child: Mutex::new(Some(child)),
@@ -488,6 +504,7 @@ pub fn launch(id: &str, opts: Options, task: &Task) -> Result<Arc<GameProcess>> 
                         if line.contains("Backend library: LWJGL") || line.contains("OpenAL initialized") || line.contains("Created: ") && line.contains("-atlas") {
                             gp.window_shown.store(true, std::sync::atomic::Ordering::SeqCst);
                         }
+                        notify(&gp, Some(&line));
                         let mut l = gp.log.lock().unwrap();
                         l.push((classify(&line), line));
                         if l.len() > 20000 {
@@ -521,6 +538,7 @@ pub fn launch(id: &str, opts: Options, task: &Task) -> Result<Arc<GameProcess>> 
             *gp2.crash.lock().unwrap() = Some(analyze_crash(&gdir, &tail, gp2.started));
         }
         *gp2.exit.lock().unwrap() = Some(code);
+        notify(&gp2, None);
         let mut ctx = json!({"instance": inst_id, "code": code, "seconds": secs});
         hooks::emit("game:exit", &mut ctx);
         super::request_repaint();
@@ -605,7 +623,12 @@ pub fn export_script(id: &str, out: &Path) -> Result<()> {
     };
     let args = redact(&p.args);
     let body = if cfg!(windows) {
-        format!("@echo off\r\nchcp 65001 >nul\r\ncd /d {}\r\n{} {}\r\npause\r\n", q(&p.cwd.display().to_string()), q(&p.java.display().to_string()), args.iter().map(|a| q(a)).collect::<Vec<_>>().join(" "))
+        format!(
+            "@echo off\r\nchcp 65001 >nul\r\ncd /d {}\r\n{} {}\r\npause\r\n",
+            q(&p.cwd.display().to_string()),
+            q(&p.java.display().to_string()),
+            args.iter().map(|a| q(a)).collect::<Vec<_>>().join(" ")
+        )
     } else {
         format!("#!/bin/sh\ncd {}\nexec {} {}\n", q(&p.cwd.display().to_string()), q(&p.java.display().to_string()), args.iter().map(|a| q(a)).collect::<Vec<_>>().join(" "))
     };
@@ -617,7 +640,6 @@ pub fn export_script(id: &str, out: &Path) -> Result<()> {
     }
     Ok(())
 }
-
 
 #[cfg(test)]
 mod tests {

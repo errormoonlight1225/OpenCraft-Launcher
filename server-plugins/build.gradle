@@ -1,0 +1,6 @@
+// OpenCraft Remote: server-side plugin (Paper / Spigot) and mod (Fabric) for
+// the OC remote service. Both compile the shared code in common/.
+subprojects {
+    group = 'dev.opencraft'
+    version = '1.0.0'
+}

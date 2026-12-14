@@ -408,18 +408,41 @@ pub struct LaunchAuth {
     pub jvm: Vec<String>,
 }
 
-/// Auth data for launching, refreshing tokens when needed.
-pub fn launch_auth(id: Option<&str>) -> Result<LaunchAuth> {
+/// The account with a usable access token (refreshed when needed).
+pub fn fresh(id: Option<&str>) -> Result<Account> {
     let a = match id {
         Some(id) => get(id),
         None => selected(),
     }
     .ok_or("请先添加一个账户")?;
-    let a = match a.kind.as_str() {
+    Ok(match a.kind.as_str() {
         "msa" if a.expires_at < platform::now_ms() + 5 * 60 * 1000 => refresh_microsoft(&a)?,
         "yggdrasil" => refresh_yggdrasil(&a).unwrap_or(a),
         _ => a,
+    })
+}
+
+/// Tell the session server this account is joining `server_id` (the same call
+/// the game makes when joining an online-mode server). Used to prove account
+/// ownership to the OpenCraft network without sharing any password or token.
+pub fn session_join(a: &Account, server_id: &str) -> Result<()> {
+    let url = match a.kind.as_str() {
+        "msa" => "https://sessionserver.mojang.com/session/minecraft/join".to_string(),
+        "yggdrasil" => format!("{}sessionserver/session/minecraft/join", a.server),
+        _ => return Err("离线账户无法验证，请使用 OC 账号登录".into()),
     };
+    let body = serde_json::json!({ "accessToken": a.access_token, "selectedProfile": a.uuid.replace('-', ""), "serverId": server_id });
+    let (s, v) = net::post_json(&url, &body, &[])?;
+    if s == 204 || s == 200 {
+        Ok(())
+    } else {
+        Err(format!("会话服务器拒绝了请求（HTTP {s}）：{}", v["errorMessage"].as_str().unwrap_or("")).into())
+    }
+}
+
+/// Auth data for launching, refreshing tokens when needed.
+pub fn launch_auth(id: Option<&str>) -> Result<LaunchAuth> {
+    let a = fresh(id)?;
     let mut jvm = vec![];
     if a.kind == "yggdrasil" {
         let jar = authlib_injector()?;

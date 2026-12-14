@@ -1,4 +1,5 @@
 'use strict';
+const net = require('net');
 // Small HTTP helpers shared by the API modules.
 
 function json(res, code, body) {
@@ -56,4 +57,18 @@ class HttpError extends Error {
   }
 }
 
-module.exports = { json, readJson, bearer, keyedLimiter, HttpError };
+/** OCN_ALLOW_PRIVATE=1: accept LAN / loopback addresses (self-hosted setups, tests). */
+const allowPrivate = () => process.env.OCN_ALLOW_PRIVATE === '1';
+
+/** Loopback, private, link-local, CGNAT, unique-local and unspecified addresses. */
+function isInternal(ip) {
+  if (net.isIPv4(ip)) {
+    const [a, b] = ip.split('.').map(Number);
+    return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+  }
+  const v = ip.toLowerCase();
+  if (v.startsWith('::ffff:')) return isInternal(v.slice(7));
+  return v === '::' || v === '::1' || v.startsWith('fc') || v.startsWith('fd') || v.startsWith('fe8') || v.startsWith('fe9') || v.startsWith('fea') || v.startsWith('feb');
+}
+
+module.exports = { json, readJson, bearer, keyedLimiter, HttpError, isInternal, allowPrivate };

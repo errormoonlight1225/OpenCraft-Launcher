@@ -1,4 +1,4 @@
-//! More: toolbox (千万别点), tips (你知道吗), game logs & crash analysis.
+//! More: toolbox (千万别点), tips (你知道吗), game logs & crash analysis, Beta.
 
 use super::widgets::*;
 use super::{tabbed, App};
@@ -13,6 +13,7 @@ pub struct State {
     log_filter: String,
     log_levels: [bool; 4],
     levels_init: bool,
+    pub beta: super::beta::State,
 }
 
 pub const TIPS: &[&str] = &[
@@ -33,7 +34,8 @@ pub const TIPS: &[&str] = &[
     "不要挖正下方的方块！",
     "钻石最常出现在 Y = -58 附近（1.18 之后）。",
     "外置登录支持 LittleSkin 等皮肤站，账户里选「外置登录」即可。",
-    "OpenCraft 联机不使用时完全不联网，也不需要注册。",
+    "OpenCraft 联机不使用时完全不联网；使用时需要登录 OC 账号或正版 / 外置账户。",
+    "「更多 → Beta」里可以试用服务器地图下载。",
     "启动器内存设为「自动」时，会根据当前空闲内存动态分配。",
     "在启动器目录放一个名为 portable 的文件，即可开启便携模式。",
     "「千万别点」……真的别点。",
@@ -120,14 +122,15 @@ pub fn draw_prank_overlay(app: &mut App, ctx: &egui::Context) {
 }
 
 pub fn show(app: &mut App, ui: &mut Ui) {
-    let tabs = [(ph::TOOLBOX, "百宝箱"), (ph::LIGHTBULB, "你知道吗"), (ph::TERMINAL_WINDOW, "日志"), (ph::INFO, "系统信息")];
+    let tabs = [(ph::TOOLBOX, "百宝箱"), (ph::LIGHTBULB, "你知道吗"), (ph::TERMINAL_WINDOW, "日志"), (ph::INFO, "系统信息"), (ph::FLASK, "Beta")];
     let mut tab = app.more.tab;
     let th = app.theme.clone();
     tabbed(&th, ui, "more", &tabs, &mut tab, |ui, i| match i {
         0 => toolbox(app, ui),
         1 => tips(app, ui),
         2 => logs(app, ui),
-        _ => sysinfo(app, ui),
+        3 => sysinfo(app, ui),
+        _ => super::beta::show(app, ui),
     });
     app.more.tab = tab;
 }

@@ -19,7 +19,8 @@
  *   POST /api/auth/logout     (Bearer token)              → { ok }
  */
 const crypto = require('crypto');
-const { json, readJson, bearer, keyedLimiter, HttpError } = require('./http-util');
+const dns = require('dns').promises;
+const { json, readJson, bearer, keyedLimiter, HttpError, isInternal, allowPrivate } = require('./http-util');
 
 const SESSION_DAYS = 30;
 const YGG_HOSTS = (process.env.OCN_YGG_HOSTS || '')
@@ -30,6 +31,7 @@ const ALLOW_MOJANG = process.env.OCN_ALLOW_MOJANG !== '0';
 const ALLOW_REGISTER = process.env.OCN_ALLOW_REGISTER !== '0';
 
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
+
 const scrypt = (pw, salt) =>
   new Promise((resolve, reject) =>
     crypto.scrypt(pw, salt, 64, { N: 16384, r: 8, p: 1 }, (e, k) => (e ? reject(e) : resolve(k.toString('hex')))),
@@ -130,6 +132,11 @@ function createAuth(store, fetchImpl = globalThis.fetch) {
       if (u.protocol !== 'https:') throw new HttpError(400, 'BAD_API', '外置登录地址必须是 https');
       host = u.hostname.toLowerCase();
       if (YGG_HOSTS.length && !YGG_HOSTS.includes(host)) throw new HttpError(403, 'YGG_NOT_ALLOWED', '此服务器不接受该外置登录');
+      if (!allowPrivate() && !YGG_HOSTS.includes(host)) {
+        // Do not let clients point the server at internal services.
+        const addrs = await dns.lookup(host.replace(/^\[|\]$/g, ''), { all: true }).catch(() => []);
+        if (!addrs.length || addrs.some((a) => isInternal(a.address))) throw new HttpError(400, 'BAD_API', '外置登录地址无效');
+      }
       base = `${u.origin}${u.pathname.replace(/\/$/, '')}/sessionserver/session/minecraft/hasJoined`;
     } else {
       if (!ALLOW_MOJANG) throw new HttpError(403, 'MOJANG_DISABLED', '此服务器不接受正版登录');

@@ -56,8 +56,20 @@ Prism 布局有自己的「用户界面」设置，和 Prism Launcher 一样分�
 - **真正的点对点**：先试局域网 / 公网直连，再用 STUN + UDP 打洞穿透 NAT（QUIC 加密隧道，证书指纹校验），都不通才走中继。界面上会显示「P2P 直连」「P2P 打洞」或「中继」和延迟
 - 房间码 + 密码；大厅和房间聊天
 - 自动发现「对局域网开放」的世界，也可以给专用服务器开房间
-- 默认关闭。不开启时不会连接任何服务器，也不需要登录；第一次开启时需要同意[用户协议](docs/OPENCRAFT_NETWORK_TERMS.md)
+- 默认关闭。不开启时不会连接任何服务器；开启时需要同意[用户协议](docs/OPENCRAFT_NETWORK_TERMS.md)并登录
+- 两种登录方式：注册 OpenCraft 账号，或用启动器里的 Minecraft 账户验证（正版 / 外置登录，走官方的 join / hasJoined 校验，不上传令牌）
 - 服务器程序在 [`server/`](server)，单文件 Node.js，可以自己部署
+
+**OC 远程服务**（设置 → 远程服务）
+
+- 让你玩的服务器通过插件向启动器发指令：读取模组列表、安装 / 停用模组、作弊检测扫描、读取资源包列表，以及启动器插件注册的自定义指令
+- 默认关闭。开启前需要同意[免责声明](docs/OC_REMOTE_DISCLAIMER.md)，并逐项勾选允许的权限；每个服务器第一次发指令时会弹窗询问是否信任，可以随时撤销
+- 服主：在启动器里注册服务器拿到密钥，然后安装 [Paper 插件或 Fabric 服务端模组](server-plugins)，或直接调用 [HTTP API](server/README.md)
+
+**Beta：保存服务器地图**（更多 → Beta）
+
+- 为实例查找并安装 Modrinth 上与版本 / 加载器匹配的地图下载模组（WorldTools、World Downloader 等），安装后在游戏里把服务器地图保存为单人存档
+- 只在客户端保存你已经加载过的区块。请先取得服主许可
 
 **插件**
 
@@ -104,6 +116,9 @@ opencraft-launcher --install-plugin my-plugin.ocplugin
 opencraft-launcher --make-sync-manifest ./server --base-url https://cdn.example.com/pack/
 opencraft-launcher --net-host 25565 --room-name 我的服务器     # 给本机服务器开联机房间
 opencraft-launcher --net-join ABC123                          # 加入房间，输出本地端口
+opencraft-launcher --net-login --net-user 名字 --net-pass 密码  # 登录 OpenCraft 账号（加 --net-register 注册）
+opencraft-launcher --net-login --net-mc                        # 用当前 Minecraft 账户登录
+opencraft-launcher --remote-session 生存服 --address mc.example.com  # 不开游戏，手动连接远程服务（调试插件用）
 ```
 
 ## 从源码构建
@@ -134,9 +149,12 @@ src/core/        启动器核心：下载、安装、Java、加载器、账户�
 src/ui/          egui 界面和四种布局
 src/plugins/     Lua 插件运行时和插件源
 src/network.rs   OpenCraft 联机客户端
+src/ocauth.rs    OpenCraft 网络登录
+src/remote.rs    OC 远程服务客户端
 src/cli.rs       命令行
 plugin-source/   官方插件源（index.json + 插件）
-server/          OpenCraft 联机服务器（Node.js）
+server/          OpenCraft 联机 / 远程服务服务器（Node.js）
+server-plugins/  OC 远程服务的 Paper 插件和 Fabric 服务端模组（Java）
 docs/            文档和协议
 ```
 

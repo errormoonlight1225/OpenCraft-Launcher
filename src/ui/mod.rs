@@ -1,6 +1,7 @@
 //! The egui application: window chrome per layout, navigation, toasts, tasks.
 
 mod accounts;
+mod beta;
 mod download;
 mod home;
 mod instances;

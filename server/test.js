@@ -5,6 +5,8 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 process.env.OCN_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'ocn-test-'));
+// The fake Minecraft server below listens on 127.0.0.1.
+process.env.OCN_ALLOW_PRIVATE = '1';
 const assert = require('assert');
 
 // Answer Mojang hasJoined for "Notch"; everything else goes to the real fetch.
@@ -103,6 +105,10 @@ let port;
   [st, j] = await call('POST', `/api/remote/servers/${sid}/verify`, {}, token);
   assert.equal(st, 400, 'claim missing should fail');
   motd = `Welcome ${claim}`;
+  process.env.OCN_ALLOW_PRIVATE = '0';
+  [st, j] = await call('POST', `/api/remote/servers/${sid}/verify`, {}, token);
+  assert.equal(j.error, 'PRIVATE_ADDRESS', 'LAN targets refused unless OCN_ALLOW_PRIVATE=1');
+  process.env.OCN_ALLOW_PRIVATE = '1';
   [st, j] = await call('POST', `/api/remote/servers/${sid}/verify`, {}, token);
   assert.equal(st, 200, JSON.stringify(j));
   const key = j.key;
@@ -186,6 +192,12 @@ let port;
   assert.equal(again.error, 'BAD_SERVER_ID');
   const ygg = await post('/api/auth/mc/finish', { serverId: (await post('/api/auth/mc/start', {})).serverId, name: 'Notch', api: 'http://evil.example/api' });
   assert.equal(ygg.error, 'BAD_API');
+  process.env.OCN_ALLOW_PRIVATE = '0';
+  for (const api of ['https://127.0.0.1/api/yggdrasil', 'https://localhost/api', 'https://[::1]/api', 'https://10.1.2.3/api']) {
+    const r = await post('/api/auth/mc/finish', { serverId: (await post('/api/auth/mc/start', {})).serverId, name: 'Notch', api });
+    assert.equal(r.error, 'BAD_API', api);
+  }
+  process.env.OCN_ALLOW_PRIVATE = '1';
   console.log('auth: minecraft session sign-in ok (+ replay / http api refused)');
 
   srv.store.flush();

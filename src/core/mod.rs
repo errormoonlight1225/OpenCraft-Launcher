@@ -15,6 +15,7 @@ pub mod platform;
 pub mod sync;
 pub mod tasks;
 pub mod versions;
+pub mod worlddl;
 
 #[allow(unused_imports)]
 pub use tasks::anyhow_lite::{Error, Result};

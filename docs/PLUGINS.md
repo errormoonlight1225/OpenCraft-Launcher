@@ -66,6 +66,7 @@ end)
 | `launch:before` | `instance` `minecraft` `loader` `java` `java_major` `memory_mb` `jvm` `game` `game_dir` `main_class` | `jvm` `game` `java` `main_class` |
 | `launch:after` | `instance` `pid` | — |
 | `game:exit` | `instance` `code` `seconds` | — |
+| `remote:command` | `command` `args` `server` `instance` `player` | 设置 `deny = "原因"` 拒绝这条 OC 远程服务指令 |
 
 ### 网络
 
@@ -121,6 +122,28 @@ oc.theme.register({
 })
 oc.tip("会出现在「你知道吗」里的一句话")
 ```
+
+### OC 远程服务
+
+服务器可以通过 [OC 远程服务](../server/README.md#oc-远程服务) 发送内置指令以外的指令，由插件处理。玩家需要在「设置 → 远程服务」里允许「插件扩展指令」，并信任该服务器。指令名格式为 `插件前缀.名称`（小写字母、数字、`_.:-`，不能用内置的 `mods` `anticheat` `resourcepacks` 等前缀）。
+
+```lua
+oc.remote.on("myplugin.hello", function(args, ctx)
+  -- ctx: command, args, server = {id, name, address}, instance, player
+  oc.notify(ctx.server.name .. " 向你问好")
+  return { hi = args.name }          -- 作为结果返回给服务器；error("…") 返回失败
+end)
+
+-- 查看或拒绝任何指令（包括内置指令）
+oc.on("remote:command", function(ctx)
+  if ctx.command == "mods.install" and ctx.server.name ~= "我信任的服" then
+    ctx.deny = "插件不允许这个服务器安装模组"
+  end
+  return ctx
+end)
+```
+
+服务器端：`/oc send <玩家> myplugin.hello {"name":"Steve"}`，或 HTTP API `POST /api/remote/v1/command`。
 
 ### 界面
 

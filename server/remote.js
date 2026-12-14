@@ -31,7 +31,7 @@
 const crypto = require('crypto');
 const dns = require('dns').promises;
 const net = require('net');
-const { json, readJson, bearer, keyedLimiter, HttpError } = require('./http-util');
+const { json, readJson, bearer, keyedLimiter, HttpError, isInternal, allowPrivate } = require('./http-util');
 
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const rid = (n) => crypto.randomBytes(n).toString('hex');
@@ -256,6 +256,9 @@ function createRemote(store, auth, wss, opts = {}) {
     if (req.method === 'POST' && m[2]) {
       const a = parseAddress(s.address);
       const t = await resolveTarget(a);
+      if (!allowPrivate() && (await ipsOf(t.host)).some(isInternal)) {
+        throw new HttpError(400, 'PRIVATE_ADDRESS', '服务器地址指向内网，此联机服务器不允许（自建时可设置 OCN_ALLOW_PRIVATE=1）');
+      }
       let st;
       try {
         st = await pingFn(t.host, t.port);

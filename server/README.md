@@ -119,7 +119,11 @@ location / {
 | `mods.remove` / `mods.enable` | `{file}` | 改名为 `.disabled` / 改回 | 安装 / 停用模组 |
 | `anticheat.scan` | | `{clean, flagged: [{type, file/arg, reason}], mods, note}` | 反作弊自查 |
 | `resourcepacks.list` | | `{resourcepacks: [{file, size, enabled}]}` | 读取资源包列表 |
+| `launcher.version` | | `{version, os, arch}` | 启动器版本查询 |
+| `launcher.check` | | `{current, latest?, update_available, release_url?}`（只检查启动器官方发布，不下载、不安装） | 启动器版本查询 |
 | 其他 | 任意 | 由启动器插件（`oc.remote.on`）处理 | 插件扩展指令 |
+
+> 远程服务**只能**触发上表中这些明确的、按权限分项的指令。它**不能**让启动器运行任意命令、下载并执行脚本（如 `irm｜iex`）、提权，或替换启动器本身。`launcher.check` 只是让启动器检查它**自己的**官方发布，是否更新由玩家在启动器里确认，且只从官方发布下载。
 
 常见错误：`PLAYER_NOT_CONNECTED`（玩家没开远程服务 / 没信任本服务器）、`CAP_DENIED` / `PERMISSION_DENIED`（玩家没允许这类指令）、`TIMEOUT`、`UNKNOWN_COMMAND`、`BAD_KEY`。
 

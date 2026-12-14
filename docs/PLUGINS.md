@@ -125,7 +125,7 @@ oc.tip("会出现在「你知道吗」里的一句话")
 
 ### OC 远程服务
 
-服务器可以通过 [OC 远程服务](../server/README.md#oc-远程服务) 发送内置指令以外的指令，由插件处理。玩家需要在「设置 → 远程服务」里允许「插件扩展指令」，并信任该服务器。指令名格式为 `插件前缀.名称`（小写字母、数字、`_.:-`，不能用内置的 `mods` `anticheat` `resourcepacks` 等前缀）。
+服务器可以通过 [OC 远程服务](../server/README.md#oc-远程服务) 发送内置指令以外的指令，由插件处理。玩家需要在「设置 → 远程服务」里允许「插件扩展指令」，并信任该服务器。指令名格式为 `插件前缀.名称`（小写字母、数字、`_.:-`，不能用内置的 `mods` `anticheat` `resourcepacks` `launcher` 等前缀）。
 
 ```lua
 oc.remote.on("myplugin.hello", function(args, ctx)

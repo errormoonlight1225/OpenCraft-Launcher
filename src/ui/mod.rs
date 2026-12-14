@@ -200,7 +200,7 @@ impl App {
             download: Default::default(),
             instances: Default::default(),
             accounts: Default::default(),
-            settings: Default::default(),
+            settings: settings::State::at_tab(std::env::var("OCL_SETTINGS_TAB").ok().and_then(|v| v.parse().ok()).unwrap_or(0)),
             plugins: Default::default(),
             net: Default::default(),
             remote: Default::default(),

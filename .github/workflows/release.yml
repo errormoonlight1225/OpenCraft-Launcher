@@ -27,8 +27,8 @@ jobs:
         include:
           - { name: windows-x64,   os: windows-latest,   target: x86_64-pc-windows-msvc }
           - { name: windows-arm64, os: windows-11-arm,   target: aarch64-pc-windows-msvc }
-          - { name: linux-x64,     os: ubuntu-22.04,     target: x86_64-unknown-linux-gnu }
-          - { name: linux-arm64,   os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+          - { name: linux-x64,     os: ubuntu-22.04,     target: x86_64-unknown-linux-gnu,  deb_arch: amd64, appimage_arch: x86_64 }
+          - { name: linux-arm64,   os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, deb_arch: arm64, appimage_arch: aarch64 }
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -59,13 +59,59 @@ jobs:
           Compress-Archive -Path portable/* -DestinationPath dist/OpenCraftLauncher-${{ matrix.name }}-portable.zip
       - name: Package (Linux)
         if: runner.os == 'Linux'
+        env:
+          DEB_ARCH: ${{ matrix.deb_arch }}
+          APPIMAGE_ARCH: ${{ matrix.appimage_arch }}
         run: |
-          mkdir -p dist pkg/OpenCraftLauncher
-          cp target/${{ matrix.target }}/release/opencraft-launcher pkg/OpenCraftLauncher/
-          cp assets/icon.png pkg/OpenCraftLauncher/opencraft-launcher.png
-          cp assets/linux/opencraft-launcher.desktop pkg/OpenCraftLauncher/
-          cp LICENSE pkg/OpenCraftLauncher/
-          tar -C pkg -czf dist/OpenCraftLauncher-${{ matrix.name }}.tar.gz OpenCraftLauncher
+          set -e
+          VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          BIN=target/${{ matrix.target }}/release/opencraft-launcher
+          strip "$BIN" || true
+          mkdir -p dist
+
+          # ---- .deb -------------------------------------------------------
+          DEB=debroot
+          rm -rf "$DEB"
+          install -Dm755 "$BIN" "$DEB/usr/bin/opencraft-launcher"
+          install -Dm644 assets/linux/opencraft-launcher.desktop "$DEB/usr/share/applications/opencraft-launcher.desktop"
+          install -Dm644 assets/icon.png "$DEB/usr/share/icons/hicolor/256x256/apps/opencraft-launcher.png"
+          install -Dm644 LICENSE "$DEB/usr/share/doc/opencraft-launcher/copyright"
+          mkdir -p "$DEB/DEBIAN"
+          INSTALLED_KB=$(du -ks "$DEB/usr" | cut -f1)
+          cat > "$DEB/DEBIAN/control" <<EOF
+          Package: opencraft-launcher
+          Version: ${VERSION}
+          Section: games
+          Priority: optional
+          Architecture: ${DEB_ARCH}
+          Installed-Size: ${INSTALLED_KB}
+          Depends: libc6, libgcc-s1
+          Recommends: libgl1, libx11-6, libxcursor1, libxi6, libxrandr2, libxkbcommon0, libwayland-client0
+          Maintainer: OpenCraft Launcher <opencraft@users.noreply.github.com>
+          Description: Minecraft launcher with Lua plugins
+           Open Craft Launcher is a cross-platform Minecraft launcher with four UI
+           layouts, built-in mod loaders, Modrinth content, Lua plugins and the
+           OpenCraft network.
+          EOF
+          dpkg-deb --build --root-owner-group "$DEB" "dist/OpenCraftLauncher-${{ matrix.name }}.deb"
+
+          # ---- .AppImage --------------------------------------------------
+          APPDIR=OpenCraftLauncher.AppDir
+          rm -rf "$APPDIR"
+          install -Dm755 "$BIN" "$APPDIR/usr/bin/opencraft-launcher"
+          install -Dm644 assets/linux/opencraft-launcher.desktop "$APPDIR/opencraft-launcher.desktop"
+          install -Dm644 assets/icon.png "$APPDIR/opencraft-launcher.png"
+          install -Dm644 assets/icon.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/opencraft-launcher.png"
+          cat > "$APPDIR/AppRun" <<'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "$HERE/usr/bin/opencraft-launcher" "$@"
+          EOF
+          chmod +x "$APPDIR/AppRun"
+          TOOL=appimagetool-${APPIMAGE_ARCH}.AppImage
+          curl -fsSL -o "$TOOL" "https://github.com/AppImage/appimagetool/releases/download/continuous/${TOOL}"
+          chmod +x "$TOOL"
+          ARCH=${APPIMAGE_ARCH} "./$TOOL" --appimage-extract-and-run "$APPDIR" "dist/OpenCraftLauncher-${{ matrix.name }}.AppImage"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}

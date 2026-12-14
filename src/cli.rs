@@ -50,7 +50,7 @@ where
 pub fn main(args: &[String]) -> Option<i32> {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "Open Craft Launcher {}\n\n  --list\n  --install <mc> [--loader fabric|quilt|forge|neoforge] [--loader-version V] [--name N]\n  --launch <instance> [--offline PLAYER] [--server host:port]\n  --sync <instance>\n  --install-plugin <file.ocplugin|folder>\n  --make-sync-manifest <server dir> [--folders mods,config] [--base-url URL] [--minecraft V] [--server host:port] [--name N]\n  --remote-session <instance> --address host:port [--player P] [--net-server URL] [--trust]\n  --net-login (--net-user U --net-pass P [--net-register] | --net-mc [account id]) [--net-server URL]\n  --net-host <mc port> [--room-name N] [--password P] [--net-server URL] [login options]\n  --net-join <room code> [--password P] [--net-server URL] [login options]\n  --version",
+            "Open Craft Launcher {}\n\n  --list\n  --install <mc> [--loader fabric|quilt|forge|neoforge] [--loader-version V] [--name N]\n  --launch <instance> [--offline PLAYER] [--server host:port]\n  --sync <instance>\n  --install-plugin <file.ocplugin|folder>\n  --make-sync-manifest <server dir> [--folders mods,config] [--base-url URL] [--minecraft V] [--server host:port] [--name N]\n  --remote-session <instance> --address host:port [--player P] [--net-server URL] [--trust]\n  --net-login (--net-user U --net-pass P [--net-register] | --net-mc [account id]) [--net-server URL]\n  --net-host <mc port> [--room-name N] [--password P] [--net-server URL] [login options]\n  --net-join <room code> [--password P] [--net-server URL] [login options]\n  --check-update [--pre]        check the official releases for a newer version\n  --self-update [--pre]         download the matching verified package (does not run it)\n  --version",
             core::VERSION
         );
         return Some(0);
@@ -60,6 +60,9 @@ pub fn main(args: &[String]) -> Option<i32> {
             println!("{}\t{}\t{} {}", i.id, i.mc_version, i.loader, i.loader_version);
         }
         return Some(0);
+    }
+    if args.iter().any(|a| a == "--check-update" || a == "--self-update") {
+        return Some(self_update(args));
     }
     if let Some(mc) = arg(args, "--install") {
         let loader = arg(args, "--loader").unwrap_or_else(|| "vanilla".into());
@@ -368,5 +371,45 @@ fn net(args: &[String]) -> i32 {
             }
         }
         std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
+/// `--check-update` / `--self-update`: talk only to the official release feed.
+fn self_update(args: &[String]) -> i32 {
+    let pre = args.iter().any(|a| a == "--pre");
+    let download = args.iter().any(|a| a == "--self-update");
+    println!("当前版本：{}", core::selfupdate::current());
+    match core::selfupdate::check(pre) {
+        Ok(None) => {
+            println!("已是最新版本。");
+            0
+        }
+        Ok(Some(rel)) => {
+            println!("发现新版本：{}{}", rel.version, if rel.prerelease { "（预发布）" } else { "" });
+            println!("发布页：{}", rel.html_url);
+            match &rel.asset {
+                Some(a) => println!("适用安装包：{}（{:.1} MB）", a.name, a.size as f64 / 1048576.0),
+                None => println!("（没有适用于当前平台的安装包，请到发布页手动下载）"),
+            }
+            if !download {
+                println!("加 --self-update 可下载并校验安装包（不会自动运行）。");
+                return 0;
+            }
+            match core::selfupdate::download(&rel, None) {
+                Ok(path) => {
+                    println!("已下载并校验：{}", path.display());
+                    println!("请手动安装 / 运行它来完成更新。");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("下载失败：{e}");
+                    1
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("检查更新失败：{e}");
+            1
+        }
     }
 }

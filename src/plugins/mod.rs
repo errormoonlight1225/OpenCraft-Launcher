@@ -476,7 +476,7 @@ fn start(p: &mut Plugin) -> mlua::Result<()> {
             lua.create_function(|lua, (cmd, f): (String, Function)| {
                 let ok = regex::Regex::new(r"^[a-z][a-z0-9_.:-]{0,47}$").unwrap().is_match(&cmd);
                 let head = cmd.split(['.', ':']).next().unwrap_or("");
-                let reserved = ["mods", "anticheat", "resourcepacks", "ping", "info", "message"].contains(&head);
+                let reserved = ["mods", "anticheat", "resourcepacks", "launcher", "ping", "info", "message"].contains(&head);
                 if !ok || reserved || crate::remote::perm_for(&cmd) != Some("plugins") {
                     return Err(mlua::Error::external(format!("无效或保留的远程指令名：{cmd}")));
                 }

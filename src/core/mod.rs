@@ -12,6 +12,7 @@ pub mod modrinth;
 pub mod net;
 pub mod paths;
 pub mod platform;
+pub mod selfupdate;
 pub mod sync;
 pub mod tasks;
 pub mod versions;

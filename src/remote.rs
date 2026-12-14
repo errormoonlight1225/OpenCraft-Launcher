@@ -30,6 +30,7 @@ pub const PERMS: &[(&str, &str, &str)] = &[
     ("mods.write", "安装 / 停用模组", "从 Modrinth（或带校验值的 https 链接）下载模组，或把模组改名为 .disabled；下次启动生效"),
     ("anticheat", "反作弊自查", "检查已知作弊客户端、可疑 Java Agent 启动参数和 X 光资源包，只回报结果"),
     ("resourcepacks", "读取资源包列表", "资源包文件名、大小和是否启用"),
+    ("launcher", "启动器版本查询", "回报启动器版本，或让启动器检查官方是否有新版本并提示你更新。服务器不能安装、下载或运行任何东西，更新始终由你在启动器里确认，只从官方发布下载"),
     ("plugins", "插件扩展指令", "交给你安装的启动器插件处理的其他指令（oc.remote.on）"),
 ];
 
@@ -425,6 +426,7 @@ pub fn perm_for(command: &str) -> Option<&'static str> {
         "mods.install" | "mods.remove" | "mods.enable" => Some("mods.write"),
         "anticheat.scan" => Some("anticheat"),
         "resourcepacks.list" => Some("resourcepacks"),
+        "launcher.version" | "launcher.check" => Some("launcher"),
         _ => Some("plugins"),
     }
 }
@@ -475,6 +477,20 @@ fn run(command: &str, args: &Value, ctx: &Ctx, server: &Value) -> Result<Value, 
         }
         "anticheat.scan" => Ok(anticheat(&inst, ctx)),
         "resourcepacks.list" => Ok(json!({"resourcepacks": resourcepacks(&inst)})),
+        // Read-only: report our version, or check the launcher's OWN official
+        // release feed. The server never provides a URL, binary or command; any
+        // actual upgrade is confirmed by the user in the launcher.
+        "launcher.version" => Ok(json!({
+            "launcher": "Open Craft Launcher", "version": core::VERSION, "os": platform::os_name(), "arch": platform::arch(),
+        })),
+        "launcher.check" => match core::selfupdate::check(false) {
+            Ok(Some(r)) => {
+                toast(format!("服务器「{name}」提示：有新版本 {} 可用，可在「设置 → 关于」里更新", r.version), ToastKind::Info);
+                Ok(json!({"current": core::VERSION, "latest": r.version, "update_available": true, "release_url": r.html_url}))
+            }
+            Ok(None) => Ok(json!({"current": core::VERSION, "update_available": false})),
+            Err(e) => Err(format!("CHECK_FAILED: {e}")),
+        },
         _ => crate::plugins::run_remote(command, args, &hook).unwrap_or_else(|| Err("UNKNOWN_COMMAND".into())),
     }
 }
@@ -709,6 +725,8 @@ mod tests {
         assert_eq!(perm_for("mods.install"), Some("mods.write"));
         assert_eq!(perm_for("mods.remove"), Some("mods.write"));
         assert_eq!(perm_for("anticheat.scan"), Some("anticheat"));
+        assert_eq!(perm_for("launcher.version"), Some("launcher"));
+        assert_eq!(perm_for("launcher.check"), Some("launcher"));
         assert_eq!(perm_for("myplugin.hello"), Some("plugins"));
     }
 

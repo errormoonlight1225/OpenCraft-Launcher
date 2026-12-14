@@ -12,6 +12,14 @@ pub struct State {
     pub tab: usize,
     javas: Async<Vec<core::java::JavaInfo>>,
     game_dir: Option<String>,
+    update: Async<Option<core::selfupdate::Release>>,
+    update_dl: Async<std::path::PathBuf>,
+}
+
+impl State {
+    pub fn at_tab(tab: usize) -> Self {
+        Self { tab, ..Default::default() }
+    }
 }
 
 pub fn show(app: &mut App, ui: &mut Ui) {
@@ -413,6 +421,69 @@ fn about(app: &mut App, ui: &mut Ui) {
                 ui.hyperlink_to(format!("{}  GitHub", ph::GITHUB_LOGO), "https://github.com/errormoonlight1225/OpenCraft-Launcher");
                 ui.hyperlink_to("问题反馈", "https://github.com/errormoonlight1225/OpenCraft-Launcher/issues");
             });
+        });
+        section(ui, &t, "更新", |ui| {
+            let st = &mut app.settings;
+            st.update.poll();
+            st.update_dl.poll();
+            ui.horizontal(|ui| {
+                if ui.add_enabled(!st.update.busy, egui::Button::new(format!("{}  检查更新", ph::ARROWS_CLOCKWISE))).clicked() {
+                    st.update_dl.value = None;
+                    st.update.start(|| core::selfupdate::check(false).map_err(|e| e.0));
+                }
+                if st.update.busy {
+                    ui.spinner();
+                    ui.label(weak(&t, "正在检查官方发布…"));
+                }
+            });
+            ui.label(weak(&t, "只会从本项目官方 GitHub 发布检查并下载，经 SHA-256 校验；服务器和插件无法触发或替换安装包。"));
+            match &st.update.value {
+                Some(Ok(None)) => {
+                    ui.label(format!("{}  已是最新版本（{}）", ph::CHECK_CIRCLE, core::VERSION));
+                }
+                Some(Ok(Some(rel))) => {
+                    let rel = rel.clone();
+                    ui.add_space(2.0);
+                    ui.label(RichText::new(format!("发现新版本 {}{}", rel.version, if rel.prerelease { "（预发布）" } else { "" })).strong());
+                    ui.horizontal(|ui| {
+                        if ui.button(format!("{}  打开发布页", ph::ARROW_SQUARE_OUT)).clicked() {
+                            let _ = open::that_detached(&rel.html_url);
+                        }
+                        if rel.asset.is_some()
+                            && ui.add_enabled(!st.update_dl.busy, egui::Button::new(format!("{}  下载安装包", ph::DOWNLOAD_SIMPLE))).clicked()
+                        {
+                            let r = rel.clone();
+                            st.update_dl.start(move || core::selfupdate::download(&r, None).map_err(|e| e.0));
+                        }
+                        if st.update_dl.busy {
+                            ui.spinner();
+                        }
+                    });
+                    if rel.asset.is_none() {
+                        ui.label(weak(&t, "没有适用于当前平台的安装包，请在发布页手动下载。"));
+                    }
+                    match &st.update_dl.value {
+                        Some(Ok(path)) => {
+                            let path = path.clone();
+                            ui.label(format!("{}  已下载并校验，请手动安装：", ph::CHECK_CIRCLE));
+                            ui.horizontal(|ui| {
+                                ui.label(weak(&t, path.display().to_string()));
+                                if ui.small_button("打开所在文件夹").clicked() {
+                                    let _ = open::that_detached(path.parent().unwrap_or(&path));
+                                }
+                            });
+                        }
+                        Some(Err(e)) => {
+                            ui.colored_label(Color32::from_rgb(0xd9, 0x53, 0x4f), format!("下载失败：{e}"));
+                        }
+                        None => {}
+                    }
+                }
+                Some(Err(e)) => {
+                    ui.colored_label(Color32::from_rgb(0xd9, 0x53, 0x4f), format!("检查失败：{e}"));
+                }
+                None => {}
+            }
         });
         section(ui, &t, "致谢", |ui| {
             for (n, d) in [

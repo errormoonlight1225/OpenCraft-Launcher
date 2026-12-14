@@ -1,6 +1,6 @@
-## Open Craft Launcher 0.1.0
+## Open Craft Launcher 1.0.0 Beta 1
 
-第一个 Rust 版本。用 Rust + egui 从头重写，单个可执行文件，启动很快。
+1.0 的第一个 Beta。这是一次大更新：加入了登录、OC 远程服务、服主插件、Beta 地图下载、启动器自更新，Linux 改发 `.AppImage` 和 `.deb`。欢迎试用反馈。
 
 ### 下载
 
@@ -9,16 +9,18 @@
 | Windows x64 | `OpenCraftLauncher-windows-x64.exe`（便携版：`-portable.zip`） |
 | Windows arm64 | `OpenCraftLauncher-windows-arm64.exe`（便携版：`-portable.zip`） |
 | macOS（Intel 10.12+ / Apple Silicon） | `OpenCraftLauncher-macos-universal.zip` |
-| Linux x64 / arm64 | `OpenCraftLauncher-linux-x64.tar.gz` / `-linux-arm64.tar.gz` |
+| Linux x64 / arm64 | `.AppImage`（`chmod +x` 后双击运行）或 `.deb`（`sudo apt install ./OpenCraftLauncher-linux-x64.deb`） |
 
 macOS 版没有公证，第一次打开请右键 app →「打开」。可用 `SHA256SUMS.txt` 校验文件。
 
-### 0.1.0 之后新增
+### 本次新增（相对 0.1.0）
 
 - **OpenCraft 网络需要登录**：同意用户协议后，用 OpenCraft 账号登录 / 注册，或用正版 / 外置登录的 Minecraft 账户验证身份（服务器只做 join / hasJoined 校验，拿不到你的令牌）
-- **OC 远程服务**（设置 → 远程服务）：同意免责声明并勾选权限后，你信任的服务器可以通过插件读取模组列表、安装 / 停用模组、做作弊检测扫描、读取资源包列表。每个服务器第一次发指令都会弹窗询问，可以随时撤销信任。启动器插件可以用 `oc.remote.on` 注册自定义指令
+- **OC 远程服务**（设置 → 远程服务）：同意免责声明并勾选权限后，你信任的服务器可以通过插件读取模组列表、安装 / 停用模组、做作弊检测扫描、读取资源包列表、查询版本。每个服务器第一次发指令都会弹窗询问，可以随时撤销信任。启动器插件可以用 `oc.remote.on` 注册自定义指令。远程服务只能触发这组固定的、分项授权的指令，**不能**运行任意命令、下载执行脚本、提权或替换启动器
 - **服主工具**：新的 Paper 插件（1.20.1+）和 Fabric 服务端模组（1.21.1），支持 `/oc` 指令和玩家进服自动扫描；也可以直接用联机服务器的 HTTP API。插件 jar 随 Release 一起发布
 - **Beta：保存服务器地图**（更多 → Beta）：为实例一键安装与版本匹配的地图下载模组（WorldTools / World Downloader 等），在游戏里把服务器地图存成单人存档
+- **启动器自更新**（设置 → 关于 → 更新，或 `--check-update` / `--self-update`）：只从本项目官方 GitHub 发布检查并下载，经 SHA-256 校验，更新由你确认
+- **Linux 改发 `.AppImage` 和 `.deb`**（不再是 `.tar.gz`）
 - 联机服务器：账号系统、远程服务接口、拒绝验证内网地址、`npm test`
 - 继续还原四种布局的细节
 

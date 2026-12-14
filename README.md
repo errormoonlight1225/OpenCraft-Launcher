@@ -79,6 +79,8 @@ Prism 布局有自己的「用户界面」设置，和 Prism Launcher 一样分�
 - 插件商店：官方源在本仓库 [`plugin-source/`](plugin-source)，也可以添加第三方源
 - 本地安装文件夹、.zip 或 .ocplugin
 
+**自更新**：设置 → 关于 →「检查更新」，只从本项目官方 GitHub 发布检查并下载，经 SHA-256 校验。游戏服务器和插件无法触发或替换安装包。
+
 **还有**：「千万别点」、「你知道吗」、游戏日志查看器、系统信息、便携模式
 
 ## 安装
@@ -89,7 +91,7 @@ Prism 布局有自己的「用户界面」设置，和 Prism Launcher 一样分�
 | --- | --- |
 | Windows x64 / arm64 | `OpenCraftLauncher-windows-*.exe`，或 `*-portable.zip`（数据保存在程序旁边） |
 | macOS（Intel 10.12+ / Apple Silicon） | `OpenCraftLauncher-macos-universal.zip`，解压后把 app 拖进「应用程序」。第一次打开请右键 →「打开」 |
-| Linux x64 / arm64 | `OpenCraftLauncher-linux-*.tar.gz` |
+| Linux x64 / arm64 | `OpenCraftLauncher-linux-*.AppImage`（下载后 `chmod +x` 双击即可运行），或 `.deb`（Debian / Ubuntu：`sudo apt install ./OpenCraftLauncher-linux-x64.deb`） |
 
 Linux 运行需要系统里有 OpenGL 驱动和 `libxkbcommon`（Debian/Ubuntu：`sudo apt install libxkbcommon-x11-0 libgl1`）。
 
@@ -119,6 +121,8 @@ opencraft-launcher --net-join ABC123                          # 加入房间，�
 opencraft-launcher --net-login --net-user 名字 --net-pass 密码  # 登录 OpenCraft 账号（加 --net-register 注册）
 opencraft-launcher --net-login --net-mc                        # 用当前 Minecraft 账户登录
 opencraft-launcher --remote-session 生存服 --address mc.example.com  # 不开游戏，手动连接远程服务（调试插件用）
+opencraft-launcher --check-update                            # 检查官方是否有新版本
+opencraft-launcher --self-update                             # 下载并校验对应平台的安装包（不会自动运行）
 ```
 
 ## 从源码构建

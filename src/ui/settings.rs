@@ -501,7 +501,7 @@ fn about(app: &mut App, ui: &mut Ui) {
             }
         });
         section(ui, &t, "许可", |ui| {
-            ui.label("GPL-3.0-or-later。Minecraft 是 Mojang Studios 的商标，本项目与 Mojang 和微软无关。");
+            ui.label("MIT License。Minecraft 是 Mojang Studios 的商标，本项目与 Mojang 和微软无关。");
         });
     });
 }

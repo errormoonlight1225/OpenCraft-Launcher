@@ -107,10 +107,15 @@ static APP_CTX: std::sync::OnceLock<egui::Context> = std::sync::OnceLock::new();
 
 /// Start launching an instance (callable from anywhere, including plugins).
 pub fn launch_instance(id: &str, server: Option<String>) {
+    launch_instance_ex(id, server, false);
+}
+
+/// Launch with all options (demo mode is Prism's "Launch Demo").
+pub fn launch_instance_ex(id: &str, server: Option<String>, demo: bool) {
     let id = id.to_string();
     let title = format!("启动 {id}");
     tasks::spawn(title, move |t| {
-        let gp = launch::launch(&id, launch::Options { server, demo: false }, t)?;
+        let gp = launch::launch(&id, launch::Options { server, demo }, t)?;
         t.stage("等待游戏窗口");
         for _ in 0..600 {
             if gp.window_shown.load(std::sync::atomic::Ordering::SeqCst) || !gp.running() {
@@ -412,28 +417,56 @@ impl App {
         }
     }
 
-    fn window_buttons(&mut self, ui: &mut Ui, fg: Color32, hover: Color32) {
+    /// Window controls. `style`: 0 = Windows (min / max / close, BakaXL),
+    /// 1 = min + close only (PCL, HMCL), 2 = Breeze chevrons (Prism).
+    fn window_buttons(&mut self, ui: &mut Ui, fg: Color32, hover: Color32, style: u8) {
         if config::get().native_titlebar {
             return;
         }
-        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.spacing_mut().item_spacing.x = if style == 2 { 4.0 } else { 0.0 };
         let h = ui.available_height();
         let btn = |ui: &mut Ui, icon: &str, close: bool| {
-            let (r, resp) = ui.allocate_exact_size(Vec2::new(44.0, h), Sense::click());
-            if resp.hovered() {
-                ui.painter().rect_filled(r, 0.0, if close { Color32::from_rgb(0xe8, 0x11, 0x23) } else { hover });
+            if style == 2 {
+                if close {
+                    ui.add_space(6.0);
+                }
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(22.0, h), Sense::click());
+                if resp.hovered() {
+                    let c = if close { Color32::from_rgb(0xda, 0x44, 0x53) } else { hover };
+                    ui.painter().circle_filled(r.center(), 9.0, c);
+                }
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, icon, FontId::proportional(13.0), if resp.hovered() && close { Color32::WHITE } else { fg });
+                return resp.clicked();
             }
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, icon, FontId::proportional(15.0), if resp.hovered() && close { Color32::WHITE } else { fg });
+            let w = if style == 1 { 48.0 } else { 44.0 };
+            let (r, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
+            if resp.hovered() {
+                let c = if close && style == 0 { Color32::from_rgb(0xe8, 0x11, 0x23) } else { hover };
+                ui.painter().rect_filled(r, 0.0, c);
+            }
+            let size = if style == 1 { 18.0 } else { 15.0 };
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, icon, FontId::proportional(size), if resp.hovered() && close && style == 0 { Color32::WHITE } else { fg });
             resp.clicked()
         };
+        if style == 2 {
+            ui.add_space(6.0);
+        }
         if btn(ui, ph::X, true) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        let max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
-        if btn(ui, if max { ph::CORNERS_IN } else { ph::SQUARE }, false) {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
+        if style != 1 {
+            let max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+            let icon = match (style, max) {
+                (2, false) => ph::CARET_UP,
+                (2, true) => ph::DIAMOND,
+                (_, false) => ph::SQUARE,
+                (_, true) => ph::CORNERS_IN,
+            };
+            if btn(ui, icon, false) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
+            }
         }
-        if btn(ui, ph::MINUS, false) {
+        if btn(ui, if style == 2 { ph::CARET_DOWN } else { ph::MINUS }, false) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
     }
@@ -488,8 +521,8 @@ impl App {
         let tw = 18.0 + 112.0;
         p.text(egui::pos2(bar.left() + tw, bar.center().y + 2.0), Align2::LEFT_CENTER, concat!("v", env!("CARGO_PKG_VERSION")), FontId::proportional(11.0), t.title_fg.gamma_multiply(0.75));
         // tabs centred
-        let tabs = [(Page::Home, ph::PAPER_PLANE_TILT, "启动"), (Page::Download, ph::DOWNLOAD_SIMPLE, "下载"), (Page::Network, ph::LINK, "联机"), (Page::Settings, ph::GEAR_SIX, "设置"), (Page::More, ph::SQUARES_FOUR, "更多")];
-        let tab_w = 92.0;
+        let tabs = [(Page::Home, ph::PLAY, "启动"), (Page::Download, ph::DOWNLOAD_SIMPLE, "下载"), (Page::Network, ph::LINK, "联机"), (Page::Settings, ph::GEAR_SIX, "设置"), (Page::More, ph::SQUARES_FOUR, "更多")];
+        let tab_w = 98.0;
         let total = tab_w * tabs.len() as f32;
         let mut x = bar.center().x - total / 2.0;
         let active_top = match &self.page {
@@ -498,25 +531,25 @@ impl App {
             p => p.clone(),
         };
         for (pg, icon, label) in tabs {
-            let r = Rect::from_min_size(egui::pos2(x, bar.top() + 9.0), Vec2::new(tab_w - 8.0, 30.0));
+            let r = Rect::from_min_size(egui::pos2(x, bar.top() + 7.0), Vec2::new(tab_w - 8.0, 34.0));
             let resp = ui.interact(r, ui.scope_id().with(("pcltab", label)), Sense::click());
             let on = active_top == pg;
             let p = ui.painter();
             if on {
-                p.rect_filled(r, 15.0, if t.dark { t.accent } else { Color32::WHITE });
+                p.rect_filled(r, 17.0, if t.dark { t.accent } else { Color32::WHITE });
             } else if resp.hovered() {
-                p.rect_filled(r, 15.0, Color32::from_white_alpha(38));
+                p.rect_filled(r, 17.0, Color32::from_white_alpha(38));
             }
             let fg = if on { if t.dark { Color32::WHITE } else { t.title_bg } } else { t.title_fg };
-            p.text(r.center() - Vec2::new(14.0, 0.0), Align2::CENTER_CENTER, icon, FontId::proportional(15.0), fg);
-            p.text(r.center() + Vec2::new(10.0, 0.0), Align2::CENTER_CENTER, label, FontId::proportional(14.0), fg);
+            p.text(r.center() - Vec2::new(16.0, 0.0), Align2::CENTER_CENTER, icon, FontId::proportional(18.0), fg);
+            p.text(r.center() + Vec2::new(11.0, 0.0), Align2::CENTER_CENTER, label, FontId::proportional(15.0), fg);
             if resp.clicked() {
                 self.go(pg);
             }
             x += tab_w;
         }
         let mut bu = ui.new_child(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        self.window_buttons(&mut bu, t.title_fg, Color32::from_white_alpha(40));
+        self.window_buttons(&mut bu, t.title_fg, Color32::from_white_alpha(40), 1);
         let body = Rect::from_min_max(egui::pos2(full.left(), bar.bottom()), full.max);
         let mut b = ui.new_child(egui::UiBuilder::new().max_rect(body));
         self.page_body(&mut b);
@@ -550,10 +583,10 @@ impl App {
                 x += 34.0;
             }
         }
-        let title = if on_home { "Open Craft Launcher".to_string() } else { self.page.title() };
+        let title = if on_home { format!("Open Craft Launcher v{}", core::VERSION) } else { self.page.title() };
         ui.painter().text(egui::pos2(x + 6.0, bar.center().y), Align2::LEFT_CENTER, title, FontId::proportional(15.0), t.title_fg);
         let mut bu = ui.new_child(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        self.window_buttons(&mut bu, t.title_fg, Color32::from_white_alpha(40));
+        self.window_buttons(&mut bu, t.title_fg, Color32::from_white_alpha(40), 1);
 
         let body = Rect::from_min_max(egui::pos2(full.left(), bar.bottom()), full.max);
         if on_home {
@@ -575,13 +608,7 @@ impl App {
     fn hmcl_drawer(&mut self, ui: &mut Ui) {
         let t = self.theme.clone();
         let w = ui.available_width();
-        let header = |ui: &mut Ui, s: &str| {
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.add_space(14.0);
-                ui.label(RichText::new(s).size(12.0).color(t.weak));
-            });
-        };
+        let header = |ui: &mut Ui, s: &str| nav_group(ui, &t, s, w);
         header(ui, "账户");
         let acc = core::accounts::selected();
         let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 52.0), Sense::click());
@@ -612,7 +639,13 @@ impl App {
         if resp.clicked() {
             self.go(Page::Instances);
         }
-        for (pg, label) in [(Page::Instances, "版本列表"), (Page::Download, "下载"), (Page::Network, "联机"), (Page::Plugins, "插件"), (Page::Settings, "设置"), (Page::More, "更多")] {
+        for (pg, label) in [(Page::Instances, "版本列表"), (Page::Download, "下载")] {
+            if nav_item(ui, &t, pg.icon(), label, false, w, 40.0).clicked() {
+                self.go(pg);
+            }
+        }
+        header(ui, "通用");
+        for (pg, label) in [(Page::Network, "多人联机"), (Page::Plugins, "插件"), (Page::Settings, "设置"), (Page::More, "更多")] {
             if nav_item(ui, &t, pg.icon(), label, false, w, 40.0).clicked() {
                 self.go(pg);
             }
@@ -637,7 +670,7 @@ impl App {
             ui.painter().text(title.center(), Align2::CENTER_CENTER, format!("Open Craft Launcher {}", core::VERSION), FontId::proportional(13.0), t.title_fg);
             ui.painter().text(title.left_center() + Vec2::new(12.0, 0.0), Align2::LEFT_CENTER, ph::CUBE, FontId::proportional(15.0), t.accent);
             let mut bu = ui.new_child(egui::UiBuilder::new().max_rect(title).layout(egui::Layout::right_to_left(egui::Align::Center)));
-            self.window_buttons(&mut bu, t.title_fg, t.hover);
+            self.window_buttons(&mut bu, t.title_fg, t.hover, 2);
         }
         // toolbar
         let tb = Rect::from_min_size(egui::pos2(full.left(), title.bottom()), Vec2::new(full.width(), 40.0));
@@ -645,10 +678,14 @@ impl App {
         ui.painter().hline(tb.x_range(), tb.bottom() - 0.5, Stroke::new(1.0, t.border));
         let mut tbu = ui.new_child(egui::UiBuilder::new().max_rect(tb.shrink2(Vec2::new(6.0, 4.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
         tbu.spacing_mut().item_spacing.x = 2.0;
-        let icons = config::get().prism.icons.clone();
-        let tool = |ui: &mut Ui, icon: &str, color: Color32, label: &str, on: bool| -> bool {
+        let pcfg = config::get().prism;
+        let icons = pcfg.icons.clone();
+        // Prism tool button: icon + text, optional drop-down caret
+        let tool = |ui: &mut Ui, icon: &str, color: Color32, label: &str, on: bool, caret: bool| -> egui::Response {
             let galley_w = ui.fonts_mut(|f| f.layout_no_wrap(label.to_string(), FontId::proportional(13.0), t.text).size().x);
-            let (r, resp) = ui.allocate_exact_size(Vec2::new(galley_w + 34.0, 30.0), Sense::click());
+            let extra = if caret { 16.0 } else { 0.0 };
+            let w = if label.is_empty() { 30.0 } else { galley_w + 36.0 + extra };
+            let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click());
             if on {
                 ui.painter().rect_filled(r, 3.0, mix(t.bg, t.accent, 0.3));
                 ui.painter().rect_stroke(r, 3.0, Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
@@ -656,37 +693,78 @@ impl App {
                 ui.painter().rect_filled(r, 3.0, t.hover);
                 ui.painter().rect_stroke(r, 3.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
             }
-            ui.painter().text(r.left_center() + Vec2::new(16.0, 0.0), Align2::CENTER_CENTER, icon, FontId::proportional(17.0), prism::icon_color(&icons, color, &t));
-            ui.painter().text(r.left_center() + Vec2::new(28.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.0), t.text);
-            resp.clicked()
+            let ix = if label.is_empty() { r.center().x } else { r.left() + 16.0 };
+            ui.painter().text(egui::pos2(ix, r.center().y), Align2::CENTER_CENTER, icon, FontId::proportional(18.0), prism::icon_color(&icons, color, &t));
+            if !label.is_empty() {
+                ui.painter().text(r.left_center() + Vec2::new(30.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.0), t.text);
+            }
+            if caret {
+                ui.painter().text(r.right_center() - Vec2::new(10.0, 0.0), Align2::CENTER_CENTER, ph::CARET_DOWN, FontId::proportional(11.0), t.weak);
+            }
+            resp
         };
         let pg = self.page.clone();
-        if tool(&mut tbu, ph::PLUS_CIRCLE, Color32::from_rgb(0x27, 0xae, 0x60), "添加实例", false) {
-            self.go(Page::Download);
+        if tool(&mut tbu, ph::PLUS_SQUARE, Color32::from_rgb(0x27, 0xae, 0x60), "添加实例", pg == Page::Download, false).clicked() {
+            self.toggle(Page::Download);
             self.download.tab = 0;
         }
-        if tool(&mut tbu, ph::FOLDER, Color32::from_rgb(0xf6, 0xb9, 0x3b), "文件夹", false) {
-            core::paths::open_path(&core::paths::game());
-        }
-        if tool(&mut tbu, ph::GEAR_SIX, t.weak, "设置", pg == Page::Settings) {
+        let fr = tool(&mut tbu, ph::FOLDER, Color32::from_rgb(0xc0, 0x8a, 0x3e), "文件夹", false, true);
+        egui::Popup::menu(&fr).show(|ui| {
+            for (label, path) in [
+                ("游戏目录", core::paths::game()),
+                ("启动器数据", core::paths::data()),
+                ("主题", core::paths::themes()),
+                ("猫猫包", core::paths::catpacks()),
+                ("插件", core::paths::plugins()),
+            ] {
+                if ui.button(format!("{}  {label}", ph::FOLDER_OPEN)).clicked() {
+                    let _ = std::fs::create_dir_all(&path);
+                    core::paths::open_path(&path);
+                }
+            }
+        });
+        if tool(&mut tbu, ph::GEAR_SIX, Color32::from_rgb(0x5d, 0x6d, 0x7e), "设置", pg == Page::Settings, false).clicked() {
             self.toggle(Page::Settings);
         }
-        tbu.add(egui::Separator::default().vertical().spacing(10.0));
         for (p, icon, color, label) in [
-            (Page::Download, ph::DOWNLOAD_SIMPLE, Color32::from_rgb(0x3d, 0xae, 0xe9), "下载"),
-            (Page::Plugins, ph::PUZZLE_PIECE, Color32::from_rgb(0x9b, 0x59, 0xb6), "插件"),
             (Page::Network, ph::GLOBE_HEMISPHERE_WEST, Color32::from_rgb(0x1a, 0xbc, 0x9c), "联机"),
-            (Page::More, ph::QUESTION, Color32::from_rgb(0xe6, 0x7e, 0x22), "更多"),
+            (Page::Plugins, ph::PUZZLE_PIECE, Color32::from_rgb(0x9b, 0x59, 0xb6), "插件"),
         ] {
-            if tool(&mut tbu, icon, color, label, pg == p) {
+            if tool(&mut tbu, icon, color, label, pg == p, false).clicked() {
                 self.toggle(p);
             }
         }
         for (p, id, title, _) in crate::plugins::pages() {
             let page = Page::Plugin(p, id);
-            if tool(&mut tbu, ph::PLUG, t.accent, &title, pg == page) {
+            if tool(&mut tbu, ph::PLUG, t.accent, &title, pg == page, false).clicked() {
                 self.toggle(page);
             }
+        }
+        let hr = tool(&mut tbu, ph::QUESTION, Color32::from_rgb(0x34, 0x98, 0xdb), "帮助", pg == Page::More, true);
+        let mut help_go = None;
+        egui::Popup::menu(&hr).show(|ui| {
+            for (i, (icon, label)) in [(ph::TOOLBOX, "百宝箱"), (ph::LIGHTBULB, "你知道吗"), (ph::TERMINAL_WINDOW, "日志"), (ph::INFO, "关于 / 系统信息")].into_iter().enumerate() {
+                if ui.button(format!("{icon}  {label}")).clicked() {
+                    help_go = Some(i);
+                }
+            }
+        });
+        if let Some(i) = help_go {
+            self.more.tab = i;
+            self.go(Page::More);
+        }
+        tbu.add(egui::Separator::default().vertical().spacing(10.0));
+        let cat_on = !pcfg.cat_hidden && pcfg.cat != "none";
+        let cr = tool(&mut tbu, ph::CAT, if t.dark { Color32::from_rgb(0xef, 0xf0, 0xf1) } else { Color32::from_rgb(0x23, 0x26, 0x29) }, "", false, false);
+        if cr.on_hover_text(if cat_on { "隐藏猫猫" } else { "显示猫猫" }).clicked() {
+            config::update(|c| {
+                if c.prism.cat == "none" {
+                    c.prism.cat.clear();
+                    c.prism.cat_hidden = false;
+                } else {
+                    c.prism.cat_hidden = !c.prism.cat_hidden;
+                }
+            });
         }
         // account chip on the right
         let acc = core::accounts::selected();
@@ -714,10 +792,11 @@ impl App {
         ui.painter().hline(sb.x_range(), sb.top() + 0.5, Stroke::new(1.0, t.border));
         let total_play: u64 = core::instances::list().iter().map(|i| i.settings.play_time).sum();
         let status = match self.home.selected_instance() {
-            Some(i) => format!("Minecraft {} · 上次游玩 {}   ·   总游戏时长 {}", i.mc_version, human_ago(i.settings.last_played), human_duration(total_play)),
+            Some(i) => format!("Minecraft {}  ·  上次游玩 {}", i.mc_version, human_ago(i.settings.last_played)),
             None => "没有实例".into(),
         };
-        ui.painter().text(sb.left_center() + Vec2::new(10.0, 0.0), Align2::LEFT_CENTER, status, FontId::proportional(12.0), t.weak);
+        ui.painter().text(sb.left_center() + Vec2::new(8.0, 0.0), Align2::LEFT_CENTER, status, FontId::proportional(12.0), t.text);
+        ui.painter().text(sb.right_center() - Vec2::new(10.0, 0.0), Align2::RIGHT_CENTER, format!("总游戏时长：{}", human_duration(total_play)), FontId::proportional(12.0), t.text);
 
         let body = Rect::from_min_max(egui::pos2(full.left(), tb.bottom()), egui::pos2(full.right(), sb.top()));
         let mut b = ui.new_child(egui::UiBuilder::new().max_rect(body));
@@ -758,7 +837,7 @@ impl App {
         self.title_bar_interact(ui, bar);
         ui.painter().text(bar.left_center() + Vec2::new(14.0, 0.0), Align2::LEFT_CENTER, "OPEN CRAFT LAUNCHER", FontId::proportional(12.5), t.text.gamma_multiply(0.85));
         let mut bu = ui.new_child(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        self.window_buttons(&mut bu, t.text, t.hover);
+        self.window_buttons(&mut bu, t.text, t.hover, 0);
         let body = Rect::from_min_max(egui::pos2(full.left() + 1.0, bar.bottom()), full.max - Vec2::splat(1.0));
         let mut b = ui.new_child(egui::UiBuilder::new().max_rect(body));
         if self.page == Page::Home {
@@ -917,6 +996,11 @@ fn resize_edges(ctx: &egui::Context, rect: Rect) {
 
 /// Side-tab container: renders tabs the way each layout does and returns the body ui.
 pub fn tabbed(theme: &Theme, ui: &mut Ui, id: &str, tabs: &[(&str, &str)], current: &mut usize, body: impl FnOnce(&mut Ui, usize)) {
+    tabbed_groups(theme, ui, id, tabs, &[], current, body)
+}
+
+/// Side tabs with group headings: `groups` = (index of first tab, heading).
+pub fn tabbed_groups(theme: &Theme, ui: &mut Ui, id: &str, tabs: &[(&str, &str)], groups: &[(usize, &str)], current: &mut usize, body: impl FnOnce(&mut Ui, usize)) {
     let t = theme.clone();
     let full = ui.max_rect();
     match t.layout {
@@ -938,8 +1022,8 @@ pub fn tabbed(theme: &Theme, ui: &mut Ui, id: &str, tabs: &[(&str, &str)], curre
         }
         _ => {
             let w = match t.layout {
-                Layout::Pcl => 150.0,
-                Layout::Hmcl => 170.0,
+                Layout::Pcl => 160.0,
+                Layout::Hmcl => 190.0,
                 _ => 170.0,
             };
             let side = Rect::from_min_size(full.min, Vec2::new(w, full.height()));
@@ -960,7 +1044,10 @@ pub fn tabbed(theme: &Theme, ui: &mut Ui, id: &str, tabs: &[(&str, &str)], curre
             let mut s = ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt((id, "tabs")));
             s.spacing_mut().item_spacing.y = if t.layout == Layout::Prism { 1.0 } else { 2.0 };
             for (i, (icon, label)) in tabs.iter().enumerate() {
-                let h = if t.layout == Layout::Prism { 30.0 } else { 40.0 };
+                if let Some((_, g)) = groups.iter().find(|(gi, _)| *gi == i) {
+                    nav_group(&mut s, &t, g, inner.width());
+                }
+                let h = if t.layout == Layout::Prism { 30.0 } else if t.layout == Layout::Pcl { 42.0 } else { 40.0 };
                 if nav_item(&mut s, &t, icon, label, i == *current, inner.width(), h).clicked() {
                     *current = i;
                 }

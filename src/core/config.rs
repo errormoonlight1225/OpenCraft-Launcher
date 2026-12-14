@@ -58,15 +58,17 @@ pub struct PrismConfig {
     pub theme: String,
     /// colored | bold | fill | flat | light | dark
     pub icons: String,
-    /// "" (none) or the name of an image / folder in catpacks/
+    /// "" (built-in cat), "none", or the name of an image / folder in catpacks/
     pub cat: String,
     /// 0-100
     pub cat_opacity: u8,
+    /// Toggled by the cat button in the toolbar.
+    pub cat_hidden: bool,
 }
 
 impl Default for PrismConfig {
     fn default() -> Self {
-        Self { theme: "system".into(), icons: "colored".into(), cat: String::new(), cat_opacity: 100 }
+        Self { theme: "system".into(), icons: "colored".into(), cat: String::new(), cat_opacity: 100, cat_hidden: false }
     }
 }
 

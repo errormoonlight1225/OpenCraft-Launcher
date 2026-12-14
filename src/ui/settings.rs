@@ -2,7 +2,7 @@
 
 use super::theme::{self, Layout, Theme};
 use super::widgets::*;
-use super::{tabbed, App};
+use super::App;
 use crate::core::{self, config, paths, platform};
 use egui::{Align2, Color32, FontId, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use egui_phosphor::regular as ph;
@@ -15,14 +15,14 @@ pub struct State {
 }
 
 pub fn show(app: &mut App, ui: &mut Ui) {
-    let tabs = [(ph::GAME_CONTROLLER, "游戏"), (ph::PALETTE, "个性化"), (ph::DOWNLOAD_SIMPLE, "下载"), (ph::APP_WINDOW, "启动器"), (ph::INFO, "关于")];
+    let tabs = [(ph::GAME_CONTROLLER, "全局游戏设置"), (ph::SLIDERS_HORIZONTAL, "通用"), (ph::PALETTE, "个性化"), (ph::DOWNLOAD_SIMPLE, "下载"), (ph::INFO, "关于")];
     let mut tab = app.settings.tab;
     let th = app.theme.clone();
-    tabbed(&th, ui, "settings", &tabs, &mut tab, |ui, i| match i {
+    super::tabbed_groups(&th, ui, "settings", &tabs, &[(0, "游戏"), (1, "启动器"), (4, "帮助")], &mut tab, |ui, i| match i {
         0 => game(app, ui),
-        1 => appearance(app, ui),
-        2 => download(app, ui),
-        3 => launcher(app, ui),
+        1 => launcher(app, ui),
+        2 => appearance(app, ui),
+        3 => download(app, ui),
         _ => about(app, ui),
     });
     app.settings.tab = tab;
@@ -211,7 +211,7 @@ fn appearance(app: &mut App, ui: &mut Ui) {
                     for pt in &pts {
                         let on = c.theme == pt.id;
                         let accent = pt.accent.as_deref().and_then(theme::hex).unwrap_or(t.accent);
-                        ui.vertical(|ui| {
+                        ui.allocate_ui_with_layout(Vec2::new(170.0, 140.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                             if layout_preview(ui, Layout::from_id(&pt.layout), pt.dark.unwrap_or(t.dark), on, accent).on_hover_text(format!("{}（来自插件 {}）", pt.name, pt.plugin)).clicked() {
                                 c.theme = pt.id.clone();
                                 c.layout = pt.layout.clone();
@@ -244,10 +244,15 @@ fn appearance(app: &mut App, ui: &mut Ui) {
                     });
                 });
                 let cats = super::prism::catpacks();
-                let cur = if c.prism.cat.is_empty() { "无".to_string() } else { cats.iter().find(|(k, _)| *k == c.prism.cat).map(|(_, n)| n.clone()).unwrap_or_else(|| c.prism.cat.clone()) };
+                let cur = match c.prism.cat.as_str() {
+                    "" => "默认猫猫".to_string(),
+                    "none" => "无".to_string(),
+                    id => cats.iter().find(|(k, _)| k == id).map(|(_, n)| n.clone()).unwrap_or_else(|| id.to_string()),
+                };
                 form_row(ui, "猫猫", |ui| {
                     egui::ComboBox::from_id_salt("prism-cat").width(220.0).selected_text(cur).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut c.prism.cat, String::new(), "无");
+                        ui.selectable_value(&mut c.prism.cat, String::new(), "默认猫猫");
+                        ui.selectable_value(&mut c.prism.cat, "none".to_string(), "无");
                         for (k, n) in &cats {
                             ui.selectable_value(&mut c.prism.cat, k.clone(), n);
                         }
@@ -255,7 +260,7 @@ fn appearance(app: &mut App, ui: &mut Ui) {
                 });
                 form_row(ui, "猫猫透明度", |ui| {
                     ui.spacing_mut().slider_width = 220.0;
-                    ui.add_enabled(!c.prism.cat.is_empty(), egui::Slider::new(&mut c.prism.cat_opacity, 0..=100).suffix("%"));
+                    ui.add_enabled(c.prism.cat != "none", egui::Slider::new(&mut c.prism.cat_opacity, 0..=100).suffix("%"));
                 });
                 ui.horizontal_wrapped(|ui| {
                     if ui.button(format!("{}  打开主题文件夹", ph::FOLDER_OPEN)).clicked() {

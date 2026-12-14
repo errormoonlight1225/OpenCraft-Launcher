@@ -116,6 +116,12 @@ pub fn card<R>(ui: &mut Ui, t: &Theme, add: impl FnOnce(&mut Ui) -> R) -> R {
 
 /// Card with a title line.
 pub fn section<R>(ui: &mut Ui, t: &Theme, title: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    if t.layout == Layout::Hmcl {
+        // HMCL: the heading sits above the card
+        ui.add_space(4.0);
+        ui.label(RichText::new(title).size(15.0).color(t.text.gamma_multiply(0.85)));
+        return card(ui, t, add);
+    }
     card(ui, t, |ui| {
         match t.layout {
             Layout::Prism => {
@@ -153,17 +159,40 @@ pub fn icon_text(icon: &str, text: &str) -> String {
 }
 
 /// Flat clickable row (nav items, list entries).
+/// Small grey group heading in a side navigation (PCL "Minecraft", HMCL "启动器").
+pub fn nav_group(ui: &mut Ui, t: &Theme, text: &str, width: f32) {
+    match t.layout {
+        Layout::Hmcl => {
+            ui.add_space(6.0);
+            let (r, _) = ui.allocate_exact_size(Vec2::new(width, 26.0), Sense::hover());
+            let x0 = r.left() + 16.0;
+            ui.painter().text(egui::pos2(x0, r.center().y - 1.0), Align2::LEFT_CENTER, text, FontId::proportional(13.0), t.text);
+            ui.painter().hline(x0..=r.right() - 12.0, r.bottom() - 1.0, Stroke::new(1.0, t.text.gamma_multiply(0.5)));
+        }
+        // Prism's and BakaXL's lists have no group headings
+        Layout::Prism | Layout::Baka => {
+            let _ = text;
+        }
+        Layout::Pcl => {
+            ui.add_space(8.0);
+            let (r, _) = ui.allocate_exact_size(Vec2::new(width, 24.0), Sense::hover());
+            ui.painter().text(egui::pos2(r.left() + 12.0, r.center().y), Align2::LEFT_CENTER, text, FontId::proportional(12.5), t.weak);
+        }
+    }
+}
+
 pub fn nav_item(ui: &mut Ui, t: &Theme, icon: &str, text: &str, active: bool, width: f32, height: f32) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     let p = ui.painter();
     let hovered = resp.hovered();
     match t.layout {
         Layout::Pcl => {
+            // PCL: no fill for the current item, just accent text and a bar on the edge
+            if hovered && !active {
+                p.rect_filled(rect, 0.0, t.accent.gamma_multiply(0.06));
+            }
             if active {
-                p.rect_filled(rect.shrink2(Vec2::new(4.0, 2.0)), 5.0, mix(t.panel, t.accent, 0.14));
-                p.rect_filled(Rect::from_min_size(rect.min + Vec2::new(4.0, 9.0), Vec2::new(3.0, height - 18.0)), 2.0, t.accent);
-            } else if hovered {
-                p.rect_filled(rect.shrink2(Vec2::new(4.0, 2.0)), 5.0, t.hover);
+                p.rect_filled(Rect::from_min_size(egui::pos2(rect.left(), rect.top() + height * 0.22), Vec2::new(3.0, height * 0.56)), 1.5, t.accent);
             }
         }
         Layout::Hmcl => {
@@ -317,6 +346,9 @@ pub fn loader_icon(loader: &str) -> (&'static str, Color32) {
         "forge" => (ph::HAMMER, Color32::from_rgb(0x5c, 0x7c, 0xa8)),
         "neoforge" => (ph::FIRE, Color32::from_rgb(0xe0, 0x80, 0x3a)),
         "optifine" => (ph::EYE, Color32::from_rgb(0xc0, 0x40, 0x40)),
+        "snapshot" => (ph::CODE, Color32::from_rgb(0xc8, 0x7a, 0x45)),
+        "fool" => (ph::SMILEY_WINK, Color32::from_rgb(0xd9, 0x5c, 0x9a)),
+        "old" => (ph::HOURGLASS_MEDIUM, Color32::from_rgb(0x8d, 0x7b, 0x68)),
         _ => (ph::CUBE, Color32::from_rgb(0x5c, 0xa1, 0x4e)),
     }
 }

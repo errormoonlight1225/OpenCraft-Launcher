@@ -321,7 +321,7 @@ fn today() -> (u32, u32) {
 }
 
 pub fn cat_image(id: &str) -> Option<PathBuf> {
-    if id.is_empty() {
+    if id.is_empty() || id == "none" {
         return None;
     }
     let p = paths::safe_join(&paths::catpacks(), id)?;
@@ -332,6 +332,28 @@ pub fn cat_image(id: &str) -> Option<PathBuf> {
     } else {
         None
     }
+}
+
+/// The built-in cat: an original sitting-cat silhouette drawn with shapes,
+/// looking at your instances from the bottom-right corner.
+pub fn paint_default_cat(p: &egui::Painter, area: egui::Rect, t: &Theme, opacity: u8) {
+    use egui::{epaint::CubicBezierShape, pos2, vec2, Shape, Stroke};
+    let h = (area.height() * 0.42).clamp(90.0, 170.0);
+    let u = h / 150.0;
+    let ox = area.right() - 80.0 * u;
+    let by = area.bottom() - 4.0 * u;
+    let base = mix(t.panel, t.text, if t.dark { 0.16 } else { 0.11 });
+    let c = base.gamma_multiply(opacity as f32 / 100.0);
+    let pt = |x: f32, y: f32| pos2(ox + x * u, by - y * u);
+    // tail first, so the body covers its root
+    p.add(CubicBezierShape::from_points_stroke([pt(24.0, 10.0), pt(78.0, 6.0), pt(84.0, 58.0), pt(58.0, 84.0)], false, Color32::TRANSPARENT, Stroke::new(10.0 * u, c)));
+    p.circle_filled(pt(58.0, 84.0), 5.0 * u, c);
+    p.add(Shape::ellipse_filled(pt(0.0, 46.0), vec2(40.0 * u, 48.0 * u), c));
+    p.add(Shape::ellipse_filled(pt(-18.0, 5.0), vec2(13.0 * u, 6.0 * u), c));
+    p.add(Shape::ellipse_filled(pt(14.0, 5.0), vec2(13.0 * u, 6.0 * u), c));
+    p.circle_filled(pt(-6.0, 104.0), 27.0 * u, c);
+    p.add(Shape::convex_polygon(vec![pt(-31.0, 116.0), pt(-27.0, 148.0), pt(-8.0, 128.0)], c, Stroke::NONE));
+    p.add(Shape::convex_polygon(vec![pt(2.0, 128.0), pt(17.0, 148.0), pt(20.0, 114.0)], c, Stroke::NONE));
 }
 
 #[cfg(test)]

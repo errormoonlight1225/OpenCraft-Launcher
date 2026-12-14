@@ -15,6 +15,7 @@ pub struct State {
     last: f64,
     pub collapsed: HashSet<String>,
     pub prism_sel: Option<String>,
+    pub prism_menu: Option<(String, Rect)>,
     pub dirty: bool,
 }
 
@@ -179,88 +180,127 @@ fn pcl(app: &mut App, ui: &mut Ui) {
     let full = ui.max_rect();
     let side = Rect::from_min_size(full.min, Vec2::new(290.0, full.height()));
     ui.painter().rect_filled(side, 0.0, t.side);
-    ui.painter().vline(side.right(), side.y_range(), Stroke::new(1.0, t.border.gamma_multiply(0.6)));
-    let mut s = ui.new_child(egui::UiBuilder::new().max_rect(side.shrink2(Vec2::new(22.0, 18.0))));
+    // soft shadow along the panel's right edge, like PCL's
+    for k in 0..8 {
+        let a = (if t.dark { 40.0 } else { 18.0 }) * (1.0 - k as f32 / 8.0);
+        let x = side.right() + k as f32;
+        ui.painter().vline(x + 0.5, side.y_range(), Stroke::new(1.0, Color32::from_black_alpha(a as u8)));
+    }
     let acc = accounts::selected();
     let inst = app.home.selected_instance();
-    s.vertical_centered(|ui| {
-        ui.add_space(26.0);
-        // account kind pills
-        let kinds = ["正版", "离线", "外置"];
-        let cur = match acc.as_ref().map(|a| a.kind.as_str()) {
-            Some("msa") => 0,
-            Some("yggdrasil") => 2,
-            _ => 1,
-        };
-        ui.scope(|ui| {
-            ui.set_max_width(180.0);
-            let n = pills(ui, &t, &kinds, cur);
-            if n != cur {
-                let want = ["msa", "offline", "yggdrasil"][n];
-                match accounts::list().into_iter().find(|a| a.kind == want) {
-                    Some(a) => accounts::select(&a.id),
-                    None => {
-                        app.accounts.add_kind = n;
-                        app.accounts.adding = true;
-                        app.go(Page::Accounts);
-                    }
-                }
+    let inner = side.shrink2(Vec2::new(24.0, 0.0));
+    // account kind pills (centred)
+    let kinds = [(ph::SHIELD_CHECK, "正版"), (ph::LINK, "离线"), (ph::GLOBE_SIMPLE, "外置")];
+    let cur = match acc.as_ref().map(|a| a.kind.as_str()) {
+        Some("msa") => 0,
+        Some("yggdrasil") => 2,
+        _ => 1,
+    };
+    let font = FontId::proportional(14.5);
+    let widths: Vec<f32> = kinds.iter().map(|(_, l)| ui.painter().layout_no_wrap(l.to_string(), font.clone(), t.text).size().x + 50.0).collect();
+    let total: f32 = widths.iter().sum::<f32>() + 6.0 * (kinds.len() - 1) as f32;
+    let mut x = side.center().x - total / 2.0;
+    let py = side.top() + 30.0;
+    let mut picked = None;
+    for (n, (icon, label)) in kinds.iter().enumerate() {
+        let r = Rect::from_min_size(egui::pos2(x, py), Vec2::new(widths[n], 32.0));
+        let resp = ui.interact(r, ui.scope_id().with(("pcl-kind", n)), Sense::click());
+        let on = n == cur;
+        let p = ui.painter();
+        if on {
+            p.rect_filled(r, 16.0, t.accent);
+        } else if resp.hovered() {
+            p.rect_filled(r, 16.0, t.accent.gamma_multiply(0.12));
+        }
+        let fg = if on { Color32::WHITE } else { t.accent };
+        p.text(r.left_center() + Vec2::new(19.0, 0.0), Align2::CENTER_CENTER, *icon, FontId::proportional(16.0), fg);
+        p.text(r.left_center() + Vec2::new(33.0, 0.0), Align2::LEFT_CENTER, *label, font.clone(), fg);
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            picked = Some(n);
+        }
+        x += widths[n] + 6.0;
+    }
+    if let Some(n) = picked.filter(|n| *n != cur) {
+        let want = ["msa", "offline", "yggdrasil"][n];
+        match accounts::list().into_iter().find(|a| a.kind == want) {
+            Some(a) => accounts::select(&a.id),
+            None => {
+                app.accounts.add_kind = n;
+                app.accounts.adding = true;
+                app.go(Page::Accounts);
             }
-        });
-        ui.add_space(24.0);
-        let r = app.avatar(ui, acc.as_ref(), 72.0);
+        }
+    }
+    // avatar + name selector
+    let mut s = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(egui::pos2(inner.left(), side.top() + 110.0), egui::pos2(inner.right(), side.top() + 280.0))));
+    s.vertical_centered(|ui| {
+        ui.add_space(30.0);
+        let r = app.avatar(ui, acc.as_ref(), 64.0);
         if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             app.go(Page::Accounts);
         }
-        ui.add_space(8.0);
-        ui.label(RichText::new(acc.as_ref().map(|a| a.name.clone()).unwrap_or("未登录".into())).size(18.0));
-        // more accounts of this kind
-        if let Some(a) = &acc {
-            let same: Vec<_> = accounts::list().into_iter().filter(|x| x.kind == a.kind).collect();
-            if same.len() > 1 {
-                egui::ComboBox::from_id_salt("pcl-acc").selected_text(&a.name).width(170.0).show_ui(ui, |ui| {
-                    for x in same {
-                        if ui.selectable_label(x.id == a.id, &x.name).clicked() {
-                            accounts::select(&x.id);
-                        }
-                    }
-                });
-            } else {
-                ui.label(weak(&t, format!("{}账户", a.kind_name())));
-            }
-        } else if ui.link("添加账户").clicked() {
-            app.go(Page::Accounts);
-        }
     });
-    // bottom: launch button and version buttons
-    let bottom = Rect::from_min_max(egui::pos2(side.left() + 22.0, side.bottom() - 150.0), egui::pos2(side.right() - 22.0, side.bottom() - 18.0));
-    let mut b = ui.new_child(egui::UiBuilder::new().max_rect(bottom));
+    let field = Rect::from_min_size(egui::pos2(inner.left(), side.top() + 238.0), Vec2::new(inner.width(), 34.0));
+    let fresp = ui.interact(field, ui.scope_id().with("pcl-name"), Sense::click());
+    let p = ui.painter();
+    p.rect_filled(field, 4.0, if t.dark { mix(t.side, Color32::BLACK, 0.2) } else { Color32::WHITE.gamma_multiply(0.85) });
+    p.rect_stroke(field, 4.0, Stroke::new(1.0, if fresp.hovered() { t.accent } else { mix(t.side, t.accent, 0.45) }), egui::StrokeKind::Inside);
+    let name = acc.as_ref().map(|a| a.name.clone()).unwrap_or("添加账户…".into());
+    p.text(field.left_center() + Vec2::new(10.0, 0.0), Align2::LEFT_CENTER, name, FontId::proportional(14.0), if acc.is_some() { t.text } else { t.weak });
+    p.text(field.right_center() - Vec2::new(14.0, 0.0), Align2::CENTER_CENTER, ph::CARET_DOWN, FontId::proportional(12.0), mix(t.weak, t.accent, 0.4));
+    let mut go_accounts = acc.is_none() && fresp.clicked();
+    if acc.is_some() {
+        let kind = acc.as_ref().map(|a| a.kind.clone()).unwrap_or_default();
+        egui::Popup::menu(&fresp).width(field.width()).show(|ui| {
+            for x in accounts::list().into_iter().filter(|x| x.kind == kind) {
+                let on = acc.as_ref().map(|a| a.id == x.id).unwrap_or(false);
+                if ui.selectable_label(on, &x.name).clicked() {
+                    accounts::select(&x.id);
+                }
+            }
+            ui.separator();
+            if ui.button(format!("{}  管理账户…", ph::USERS)).clicked() {
+                go_accounts = true;
+            }
+        });
+    }
+    if go_accounts {
+        app.go(Page::Accounts);
+    }
+    // bottom: outlined launch button and the two version buttons
+    let bottom = Rect::from_min_max(egui::pos2(inner.left(), side.bottom() - 148.0), egui::pos2(inner.right(), side.bottom() - 24.0));
     let running = inst.as_ref().and_then(|i| running_of(&i.id)).is_some();
-    let (r, resp) = b.allocate_exact_size(Vec2::new(bottom.width(), 64.0), Sense::click());
+    let lr = Rect::from_min_size(bottom.min, Vec2::new(bottom.width(), 66.0));
+    let resp = ui.interact(lr, ui.scope_id().with("pcl-launch"), Sense::click());
     let base = if running { t.danger } else { t.accent };
-    let fill = if resp.is_pointer_button_down_on() { mix(base, Color32::BLACK, 0.15) } else if resp.hovered() { mix(base, Color32::WHITE, 0.1) } else { base };
-    b.painter().rect_filled(r, 6.0, fill);
-    b.painter().rect_stroke(r, 6.0, Stroke::new(1.0, mix(base, Color32::BLACK, 0.12)), egui::StrokeKind::Inside);
+    let fill = if resp.is_pointer_button_down_on() { base.gamma_multiply(0.18) } else if resp.hovered() { base.gamma_multiply(0.09) } else { Color32::TRANSPARENT };
+    let p = ui.painter();
+    p.rect_filled(lr, 4.0, fill);
+    p.rect_stroke(lr, 4.0, Stroke::new(1.0, base), egui::StrokeKind::Inside);
     let label = if inst.is_none() { "下载游戏" } else if running { "结束游戏" } else { "启动游戏" };
-    b.painter().text(r.center() - Vec2::new(0.0, 9.0), Align2::CENTER_CENTER, label, FontId::proportional(17.0), Color32::WHITE);
-    b.painter().text(r.center() + Vec2::new(0.0, 13.0), Align2::CENTER_CENTER, inst.as_ref().map(|i| i.id.as_str()).unwrap_or("还没有可用的版本"), FontId::proportional(12.0), Color32::from_white_alpha(210));
+    p.text(lr.center() - Vec2::new(0.0, 10.0), Align2::CENTER_CENTER, label, FontId::proportional(15.5), base);
+    p.text(lr.center() + Vec2::new(0.0, 12.0), Align2::CENTER_CENTER, inst.as_ref().map(|i| i.id.as_str()).unwrap_or("还没有可用的版本"), FontId::proportional(12.0), t.weak);
     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         launch_or_kill(app, inst.as_ref());
     }
-    b.add_space(8.0);
-    b.horizontal(|ui| {
-        let w = (bottom.width() - 8.0) / 2.0;
-        if ui.add_sized([w, 32.0], egui::Button::new("版本选择")).clicked() {
-            app.go(Page::Instances);
+    let w = (bottom.width() - 12.0) / 2.0;
+    for (k, label) in ["版本选择", "版本设置"].into_iter().enumerate() {
+        let r = Rect::from_min_size(egui::pos2(bottom.left() + k as f32 * (w + 12.0), lr.bottom() + 12.0), Vec2::new(w, 44.0));
+        let resp = ui.interact(r, ui.scope_id().with(("pcl-ver", k)), Sense::click());
+        let col = if resp.hovered() { t.accent } else { mix(t.text, t.side, 0.25) };
+        let p = ui.painter();
+        if resp.is_pointer_button_down_on() {
+            p.rect_filled(r, 4.0, t.accent.gamma_multiply(0.12));
         }
-        if ui.add_sized([w, 32.0], egui::Button::new("版本设置")).clicked() {
-            if let Some(i) = &inst {
-                app.go(Page::Instance(i.id.clone()));
-            } else {
-                app.go(Page::Instances);
+        p.rect_stroke(r, 4.0, Stroke::new(1.0, col), egui::StrokeKind::Inside);
+        p.text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(14.0), if resp.hovered() { t.accent } else { t.text });
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            match (&inst, k) {
+                (Some(i), 1) => app.go(Page::Instance(i.id.clone())),
+                _ => app.go(Page::Instances),
             }
         }
-    });
+    }
     // right content
     let content = Rect::from_min_max(egui::pos2(side.right(), full.top()), full.max);
     let mut c = ui.new_child(egui::UiBuilder::new().max_rect(content));
@@ -310,19 +350,49 @@ fn hmcl(app: &mut App, ui: &mut Ui) {
         running_card(app, ui);
         tip_card(app, ui);
     });
-    // Launch FAB bottom-right
+    // HMCL's launch button: a raised rectangle, with a narrow version-picker segment
     let inst = app.home.selected_instance();
     let running = inst.as_ref().and_then(|i| running_of(&i.id)).is_some();
-    let r = Rect::from_min_size(egui::pos2(full.right() - 250.0, full.bottom() - 80.0), Vec2::new(230.0, 60.0));
-    let resp = ui.interact(r, ui.scope_id().with("hmcl-launch"), Sense::click());
+    let r = Rect::from_min_size(egui::pos2(full.right() - 262.0, full.bottom() - 84.0), Vec2::new(240.0, 62.0));
+    let main = Rect::from_min_max(r.min, egui::pos2(r.right() - 46.0, r.bottom()));
+    let side = Rect::from_min_max(egui::pos2(main.right(), r.top()), r.max);
+    let resp = ui.interact(main, ui.scope_id().with("hmcl-launch"), Sense::click());
+    let sresp = ui.interact(side, ui.scope_id().with("hmcl-launch-menu"), Sense::click());
     let base = if running { t.danger } else { t.accent };
-    ui.painter().rect_filled(r.translate(Vec2::new(0.0, 2.0)), 4.0, Color32::from_black_alpha(40));
-    ui.painter().rect_filled(r, 4.0, if resp.hovered() { mix(base, Color32::WHITE, 0.1) } else { base });
-    ui.painter().text(r.left_center() + Vec2::new(26.0, 0.0), Align2::CENTER_CENTER, if running { ph::STOP } else { ph::ROCKET_LAUNCH }, FontId::proportional(22.0), Color32::WHITE);
-    ui.painter().text(r.left_center() + Vec2::new(48.0, -9.0), Align2::LEFT_CENTER, if inst.is_none() { "安装游戏" } else if running { "结束游戏" } else { "启动游戏" }, FontId::proportional(16.0), Color32::WHITE);
-    ui.painter().text(r.left_center() + Vec2::new(48.0, 11.0), Align2::LEFT_CENTER, inst.as_ref().map(|i| i.id.as_str()).unwrap_or("前往下载页"), FontId::proportional(12.0), Color32::from_white_alpha(210));
+    // material elevation shadow
+    for k in 1..=4 {
+        ui.painter().rect_filled(r.translate(Vec2::new(0.0, k as f32 * 0.8)).expand(k as f32 * 0.6), 4.0, Color32::from_black_alpha(14));
+    }
+    ui.painter().rect_filled(r, 3.0, base);
+    if resp.hovered() {
+        ui.painter().rect_filled(main, egui::CornerRadius { nw: 3, sw: 3, ne: 0, se: 0 }, Color32::from_white_alpha(28));
+    }
+    if sresp.hovered() {
+        ui.painter().rect_filled(side, egui::CornerRadius { nw: 0, sw: 0, ne: 3, se: 3 }, Color32::from_white_alpha(28));
+    }
+    ui.painter().vline(side.left(), side.y_range().shrink(12.0), Stroke::new(1.0, Color32::from_white_alpha(90)));
+    ui.painter().text(main.center() - Vec2::new(0.0, 10.0), Align2::CENTER_CENTER, if inst.is_none() { "安装游戏" } else if running { "结束游戏" } else { "启动游戏" }, FontId::proportional(17.0), Color32::WHITE);
+    ui.painter().text(main.center() + Vec2::new(0.0, 13.0), Align2::CENTER_CENTER, inst.as_ref().map(|i| i.id.as_str()).unwrap_or("前往下载页"), FontId::proportional(12.0), Color32::from_white_alpha(220));
+    ui.painter().text(side.center(), Align2::CENTER_CENTER, ph::LIST, FontId::proportional(20.0), Color32::WHITE);
     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         launch_or_kill(app, inst.as_ref());
+    }
+    let mut go_list = false;
+    let sresp = sresp.on_hover_text("选择版本");
+    egui::Popup::menu(&sresp).width(220.0).show(|ui| {
+        for i in app.home.list.clone() {
+            let on = inst.as_ref().map(|x| x.id == i.id).unwrap_or(false);
+            if ui.selectable_label(on, format!("{}  ·  {}", i.id, i.display_loader())).clicked() {
+                select_instance(&i.id);
+            }
+        }
+        ui.separator();
+        if ui.button(format!("{}  版本列表…", ph::LIST_BULLETS)).clicked() {
+            go_list = true;
+        }
+    });
+    if go_list {
+        app.go(Page::Instances);
     }
 }
 
@@ -330,36 +400,55 @@ fn hmcl(app: &mut App, ui: &mut Ui) {
 fn prism(app: &mut App, ui: &mut Ui) {
     let t = app.theme.clone();
     let full = ui.max_rect();
-    // news bar
-    let news = Rect::from_min_size(full.min, Vec2::new(full.width(), 28.0));
-    ui.painter().rect_filled(news, 0.0, t.bg);
-    ui.painter().hline(news.x_range(), news.bottom() - 0.5, Stroke::new(1.0, t.border));
-    if config::get().tips {
-        ui.painter().text(news.left_center() + Vec2::new(10.0, 0.0), Align2::LEFT_CENTER, format!("{}  {}", ph::NEWSPAPER, app.current_tip()), FontId::proportional(12.5), t.text);
-        let nr = Rect::from_min_size(egui::pos2(news.right() - 80.0, news.top() + 3.0), Vec2::new(72.0, 22.0));
-        let resp = ui.interact(nr, ui.scope_id().with("prism-news"), Sense::click());
-        ui.painter().text(nr.center(), Align2::CENTER_CENTER, "下一条…", FontId::proportional(12.0), if resp.hovered() { t.accent } else { t.weak });
+    let pc = config::get().prism;
+    // news bar along the bottom, like Prism's
+    let news_h = if config::get().tips { 30.0 } else { 0.0 };
+    let news = Rect::from_min_max(egui::pos2(full.left(), full.bottom() - news_h), full.max);
+    let bar_w = 150.0;
+    let top = Rect::from_min_max(full.min, egui::pos2(full.right(), news.top()));
+    let view = Rect::from_min_max(top.min, egui::pos2(top.right() - bar_w, top.bottom()));
+    let bar = Rect::from_min_max(egui::pos2(view.right(), top.top()), top.max);
+    ui.painter().rect_filled(view, 0.0, t.panel);
+    ui.painter().vline(view.right() - 0.5, view.y_range(), Stroke::new(1.0, t.border));
+    if news_h > 0.0 {
+        ui.painter().rect_filled(news, 0.0, t.bg);
+        ui.painter().hline(news.x_range(), news.top() + 0.5, Stroke::new(1.0, t.border));
+        let more = Rect::from_min_size(egui::pos2(news.right() - 92.0, news.top() + 4.0), Vec2::new(86.0, 22.0));
+        let resp = ui.interact(more, ui.scope_id().with("prism-news"), Sense::click());
+        if resp.hovered() {
+            ui.painter().rect_filled(more, 3.0, t.hover);
+        }
+        let green = Color32::from_rgb(0x2e, 0xb3, 0x50);
+        let ic = |c: Color32| super::prism::icon_color(&pc.icons, c, &t);
+        ui.painter().text(more.left_center() + Vec2::new(10.0, 0.0), Align2::LEFT_CENTER, ph::CHAT_TEXT, FontId::proportional(14.0), ic(green));
+        ui.painter().text(more.left_center() + Vec2::new(28.0, 0.0), Align2::LEFT_CENTER, "下一条", FontId::proportional(12.5), t.text);
         if resp.clicked() {
             app.next_tip();
         }
+        let tip = app.current_tip();
+        let g = ui.painter().layout_no_wrap(tip.clone(), FontId::proportional(12.5), t.text);
+        let cx = (news.left() + more.left()) / 2.0;
+        let x0 = (cx - (g.size().x + 20.0) / 2.0).max(news.left() + 8.0);
+        ui.painter().text(egui::pos2(x0, news.center().y), Align2::LEFT_CENTER, ph::CHAT_TEXT, FontId::proportional(14.0), ic(green));
+        ui.painter().with_clip_rect(Rect::from_min_max(news.min, egui::pos2(more.left() - 6.0, news.bottom()))).galley(egui::pos2(x0 + 20.0, news.center().y - g.size().y / 2.0), g, t.text);
     }
-    let bar_w = 190.0;
-    let view = Rect::from_min_max(egui::pos2(full.left(), news.bottom()), egui::pos2(full.right() - bar_w, full.bottom()));
-    let bar = Rect::from_min_max(egui::pos2(view.right(), news.bottom()), full.max);
-    ui.painter().rect_filled(view.shrink(4.0), 2.0, t.panel);
-    ui.painter().rect_stroke(view.shrink(4.0), 2.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
     // background cat, bottom-right of the instance view (Prism's "cat")
-    let pc = config::get().prism;
-    if let Some(path) = super::prism::cat_image(&pc.cat) {
-        let area = view.shrink(5.0);
-        let img = egui::Image::new(format!("file://{}", path.display()));
-        if let Ok(egui::load::TexturePoll::Ready { texture }) = img.load_for_size(ui.ctx(), area.size()) {
-            let s = texture.size;
-            let scale = (area.width() / s.x).min(area.height() / s.y).min(1.0);
-            let size = s * scale;
-            let r = Rect::from_min_size(area.max - size, size);
-            let a = (pc.cat_opacity as f32 * 2.55).round() as u8;
-            ui.painter().image(texture.id, r, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::from_white_alpha(a));
+    if !pc.cat_hidden {
+        let cat = super::prism::cat_image(&pc.cat);
+        let area = view.shrink(4.0);
+        let a = (pc.cat_opacity as f32 * 2.55).round() as u8;
+        match cat {
+            Some(path) => {
+                let img = egui::Image::new(format!("file://{}", path.display()));
+                if let Ok(egui::load::TexturePoll::Ready { texture }) = img.load_for_size(ui.ctx(), area.size()) {
+                    let s = texture.size;
+                    let scale = (area.width() / s.x).min(area.height() / s.y).min(1.0);
+                    let r = Rect::from_min_size(area.max - s * scale, s * scale);
+                    ui.painter().image(texture.id, r, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::from_white_alpha(a));
+                }
+            }
+            None if pc.cat.is_empty() => super::prism::paint_default_cat(ui.painter(), area, &t, pc.cat_opacity),
+            None => {}
         }
     }
 
@@ -374,7 +463,8 @@ fn prism(app: &mut App, ui: &mut Ui) {
             None => groups.push((g, vec![i])),
         }
     }
-    let mut v = ui.new_child(egui::UiBuilder::new().max_rect(view.shrink(6.0)));
+    let label_bg = if t.dark { mix(t.panel, Color32::BLACK, 0.45) } else { mix(t.panel, t.text, 0.07) };
+    let mut v = ui.new_child(egui::UiBuilder::new().max_rect(view.shrink2(Vec2::new(6.0, 4.0))));
     let mut clicked: Option<(String, bool)> = None;
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(&mut v, |ui| {
         if groups.is_empty() {
@@ -382,13 +472,18 @@ fn prism(app: &mut App, ui: &mut Ui) {
         }
         for (g, items) in &groups {
             let collapsed = app.home.collapsed.contains(g);
-            let hr = ui.horizontal(|ui| {
-                ui.label(RichText::new(if collapsed { ph::CARET_RIGHT } else { ph::CARET_DOWN }).color(t.weak));
-                ui.label(RichText::new(g).strong());
-                let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
-                ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, t.border));
-            });
-            if hr.response.interact(Sense::click()).clicked() {
+            ui.add_space(4.0);
+            let (hr, hresp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::click());
+            let p = ui.painter();
+            p.text(hr.left_center() + Vec2::new(8.0, 0.0), Align2::CENTER_CENTER, if collapsed { ph::CARET_RIGHT } else { ph::CARET_DOWN }, FontId::proportional(13.0), t.weak);
+            let gal = p.layout_no_wrap(g.clone(), FontId::proportional(13.0), t.weak);
+            let gw = gal.size().x;
+            let gp = egui::pos2(hr.left() + 22.0, hr.center().y - gal.size().y / 2.0);
+            // faux bold: the group titles are bold in Prism
+            p.galley(gp, gal.clone(), t.weak);
+            p.galley(gp + Vec2::new(0.6, 0.0), gal, t.weak);
+            p.hline((hr.left() + 30.0 + gw)..=(hr.right() - 20.0), hr.center().y, Stroke::new(1.0, mix(t.panel, t.text, 0.15)));
+            if hresp.clicked() {
                 if collapsed {
                     app.home.collapsed.remove(g);
                 } else {
@@ -399,24 +494,27 @@ fn prism(app: &mut App, ui: &mut Ui) {
                 continue;
             }
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                ui.spacing_mut().item_spacing = Vec2::new(4.0, 6.0);
+                ui.add_space(2.0);
                 for i in items {
-                    let (r, resp) = ui.allocate_exact_size(Vec2::new(96.0, 92.0), Sense::click());
+                    let (r, resp) = ui.allocate_exact_size(Vec2::new(102.0, 96.0), Sense::click());
                     let on = sel.as_deref() == Some(&i.id);
-                    if on {
-                        ui.painter().rect_filled(r, 2.0, mix(t.panel, t.accent, 0.35));
-                        ui.painter().rect_stroke(r, 2.0, Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
-                    } else if resp.hovered() {
-                        ui.painter().rect_filled(r, 2.0, t.hover);
-                    }
-                    let tile = Rect::from_center_size(egui::pos2(r.center().x, r.top() + 30.0), Vec2::splat(44.0));
+                    let tile = Rect::from_center_size(egui::pos2(r.center().x, r.top() + 26.0), Vec2::splat(44.0));
                     let mut tu = ui.new_child(egui::UiBuilder::new().max_rect(tile));
                     instance_tile(&mut tu, &i.loader, 44.0);
-                    let name: String = if i.id.chars().count() > 13 { format!("{}…", i.id.chars().take(12).collect::<String>()) } else { i.id.clone() };
-                    ui.painter().text(egui::pos2(r.center().x, r.bottom() - 18.0), Align2::CENTER_CENTER, name, FontId::proportional(12.5), t.text);
                     if running_of(&i.id).is_some() {
                         ui.painter().circle_filled(tile.right_top(), 5.0, t.success);
                     }
+                    // the label gets the selection, not the icon
+                    let fg = if on { t.accent_text } else { t.text };
+                    let mut job = egui::text::LayoutJob::simple(i.id.clone(), FontId::proportional(12.5), fg, r.width() - 8.0);
+                    job.wrap.max_rows = 2;
+                    job.halign = egui::Align::Center;
+                    let gal = ui.painter().layout_job(job);
+                    let lr = Rect::from_center_size(egui::pos2(r.center().x, r.top() + 54.0 + gal.size().y / 2.0 + 3.0), Vec2::new(gal.size().x + 10.0, gal.size().y + 6.0));
+                    let bg = if on { t.accent } else if resp.hovered() { mix(label_bg, t.accent, 0.25) } else { label_bg };
+                    ui.painter().rect_filled(lr, 0.0, bg);
+                    ui.painter().galley(egui::pos2(lr.center().x, lr.top() + 3.0), gal, fg);
                     if resp.double_clicked() {
                         clicked = Some((i.id.clone(), true));
                     } else if resp.clicked() {
@@ -425,7 +523,6 @@ fn prism(app: &mut App, ui: &mut Ui) {
                     resp.on_hover_text(i.display_loader());
                 }
             });
-            ui.add_space(6.0);
         }
     });
     if let Some((id, launch)) = clicked {
@@ -436,55 +533,96 @@ fn prism(app: &mut App, ui: &mut Ui) {
         }
     }
 
-    // right action bar
-    let mut b = ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(Vec2::new(8.0, 8.0))));
+    // right action bar: big icon, name, then flat tool buttons
+    let mut b = ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(Vec2::new(6.0, 10.0))));
     let inst = sel.and_then(|s| app.home.list.iter().find(|i| i.id == s).cloned());
     let Some(i) = inst else {
-        b.label(weak(&t, "未选择实例"));
+        b.vertical_centered(|ui| ui.label(weak(&t, "未选择实例")));
         return;
     };
     b.vertical_centered(|ui| {
-        instance_tile(ui, &i.loader, 52.0);
-        ui.label(RichText::new(&i.id).strong());
-        ui.label(weak(&t, i.display_loader()));
+        ui.add_space(4.0);
+        instance_tile(ui, &i.loader, 64.0);
+        ui.add_space(6.0);
+        ui.label(RichText::new(&i.id).size(13.5));
     });
     b.add_space(6.0);
     let w = b.available_width();
     let running = running_of(&i.id);
-    let btn = |ui: &mut Ui, icon: &str, label: &str, enabled: bool| ui.add_enabled(enabled, egui::Button::new(format!("{icon}  {label}")).min_size(Vec2::new(w, 26.0))).clicked();
-    if btn(&mut b, ph::PLAY, "启动", running.is_none()) {
+    let icons = pc.icons.clone();
+    // returns (main clicked, arrow response)
+    let tool = |ui: &mut Ui, icon: &str, color: Color32, label: &str, enabled: bool, menu: bool| -> (bool, Option<egui::Response>) {
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 27.0), if enabled { Sense::click() } else { Sense::hover() });
+        let arrow_r = Rect::from_min_max(egui::pos2(r.right() - 20.0, r.top()), r.max);
+        let over_arrow = menu && resp.hover_pos().map(|p| arrow_r.contains(p)).unwrap_or(false);
+        if enabled && resp.hovered() {
+            ui.painter().rect_filled(r, 3.0, t.hover);
+            ui.painter().rect_stroke(r, 3.0, Stroke::new(1.0, mix(t.border, t.accent, 0.4)), egui::StrokeKind::Inside);
+            if menu {
+                ui.painter().vline(arrow_r.left(), r.y_range().shrink(5.0), Stroke::new(1.0, t.border));
+            }
+        }
+        let fg = if enabled { t.text } else { t.weak.gamma_multiply(0.7) };
+        let ic = if enabled { super::prism::icon_color(&icons, color, &t) } else { fg };
+        ui.painter().text(r.left_center() + Vec2::new(11.0, 0.0), Align2::CENTER_CENTER, icon, FontId::proportional(15.0), ic);
+        ui.painter().text(r.left_center() + Vec2::new(24.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.0), fg);
+        if menu {
+            ui.painter().text(arrow_r.center(), Align2::CENTER_CENTER, ph::CARET_DOWN, FontId::proportional(11.0), fg);
+        }
+        let clicked = resp.clicked() && !over_arrow;
+        let arrow = if menu && resp.clicked() && over_arrow { Some(resp) } else { None };
+        (clicked, arrow)
+    };
+    let sep = |ui: &mut Ui| {
+        ui.add_space(3.0);
+        let (r, _) = ui.allocate_exact_size(Vec2::new(w, 1.0), Sense::hover());
+        ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, t.border));
+        ui.add_space(3.0);
+    };
+    let green = Color32::from_rgb(0x27, 0xae, 0x60);
+    let (go, menu) = tool(&mut b, ph::PLAY, green, "启动", running.is_none(), true);
+    if go {
         launch_instance(&i.id, None);
     }
-    if btn(&mut b, ph::STOP, "终止", running.is_some()) {
+    if let Some(m) = menu {
+        app.home.prism_menu = Some(("launch".into(), m.rect));
+    }
+    if tool(&mut b, ph::X_SQUARE, t.danger, "终止", running.is_some(), false).0 {
         if let Some(p) = &running {
             p.kill();
         }
     }
-    b.separator();
-    if btn(&mut b, ph::PENCIL_SIMPLE, "编辑…", true) {
+    sep(&mut b);
+    if tool(&mut b, ph::NOTE_PENCIL, Color32::from_rgb(0x8e, 0x5c, 0x2e), "编辑", true, false).0 {
         app.go(Page::Instance(i.id.clone()));
     }
-    if btn(&mut b, ph::TAG, "更改分组…", true) {
+    if tool(&mut b, ph::TAG, Color32::from_rgb(0x16, 0xa0, 0x85), "更改分组", true, false).0 {
         app.instances.group_edit = Some((i.id.clone(), i.settings.group.clone()));
         app.go(Page::Instance(i.id.clone()));
     }
-    if btn(&mut b, ph::FOLDER, "文件夹", true) {
+    if tool(&mut b, ph::FOLDER, Color32::from_rgb(0xc0, 0x8a, 0x3e), "文件夹", true, false).0 {
         core::paths::open_path(&i.game_dir());
     }
-    if btn(&mut b, ph::PUZZLE_PIECE, "模组", true) {
+    let (ex, menu) = tool(&mut b, ph::EXPORT, Color32::from_rgb(0x27, 0xae, 0x60), "导出", true, true);
+    if ex {
+        export_script(&i.id);
+    }
+    if let Some(m) = menu {
+        app.home.prism_menu = Some(("export".into(), m.rect));
+    }
+    if tool(&mut b, ph::PUZZLE_PIECE, Color32::from_rgb(0x9b, 0x59, 0xb6), "模组", true, false).0 {
         app.instances.tab = 1;
         app.go(Page::Instance(i.id.clone()));
     }
-    if btn(&mut b, ph::ARROWS_CLOCKWISE, "服务器同步", true) {
+    if tool(&mut b, ph::ARROWS_CLOCKWISE, Color32::from_rgb(0x29, 0x80, 0xb9), "服务器同步", true, false).0 {
         app.instances.tab = 3;
         app.go(Page::Instance(i.id.clone()));
     }
-    if btn(&mut b, ph::TERMINAL_WINDOW, "日志", true) {
+    if tool(&mut b, ph::TERMINAL_WINDOW, Color32::from_rgb(0x5d, 0x6d, 0x7e), "日志", true, false).0 {
         app.more.tab = 2;
         app.go(Page::More);
     }
-    b.separator();
-    if btn(&mut b, ph::TRASH, "删除", running.is_none()) {
+    if tool(&mut b, ph::TRASH, t.danger, "删除", running.is_none(), false).0 {
         let id = i.id.clone();
         app.ask("删除实例", &format!("确定删除 {id} 吗？此操作会删除该版本文件夹（包括隔离的存档与模组），无法撤销。"), move |app| {
             match core::instances::delete(&id) {
@@ -495,6 +633,54 @@ fn prism(app: &mut App, ui: &mut Ui) {
             app.home.prism_sel = None;
         });
     }
+    // drop-down menus of the split buttons
+    if let Some((which, anchor)) = app.home.prism_menu.clone() {
+        let mut close = false;
+        let area = egui::Area::new(egui::Id::unique("prism-menu")).order(egui::Order::Foreground).pivot(Align2::RIGHT_TOP).fixed_pos(anchor.right_bottom()).show(ui.ctx(), |ui| {
+            egui::Frame::menu(ui.style()).show(ui, |ui| {
+                ui.style_mut().visuals.button_frame = false;
+                ui.set_min_width(160.0);
+                if which == "launch" {
+                    if ui.button(format!("{}  启动", ph::PLAY)).clicked() {
+                        launch_instance(&i.id, None);
+                        close = true;
+                    }
+                    if ui.button(format!("{}  演示模式启动", ph::PLAY_CIRCLE)).clicked() {
+                        super::launch_instance_ex(&i.id, None, true);
+                        close = true;
+                    }
+                    if !i.settings.server.is_empty() && ui.button(format!("{}  启动并进入 {}", ph::GLOBE, i.settings.server)).clicked() {
+                        launch_instance(&i.id, Some(i.settings.server.clone()));
+                        close = true;
+                    }
+                } else {
+                    if ui.button(format!("{}  启动脚本", ph::TERMINAL)).clicked() {
+                        export_script(&i.id);
+                        close = true;
+                    }
+                    if ui.button(format!("{}  打开游戏目录", ph::FOLDER_OPEN)).clicked() {
+                        core::paths::open_path(&i.game_dir());
+                        close = true;
+                    }
+                }
+            });
+        });
+        let clicked_elsewhere = ui.input(|x| x.pointer.any_click()) && !area.response.hovered() && !ui.rect_contains_pointer(anchor);
+        if close || clicked_elsewhere || ui.input(|x| x.key_pressed(egui::Key::Escape)) {
+            app.home.prism_menu = None;
+        }
+    }
+}
+
+fn export_script(id: &str) {
+    let id = id.to_string();
+    let out = core::paths::data().join(format!("launch-{id}.{}", if cfg!(windows) { "bat" } else { "sh" }));
+    core::tasks::spawn(format!("导出 {id} 启动脚本"), move |_| {
+        core::launch::export_script(&id, &out)?;
+        core::toast(format!("已导出到 {}（访问令牌已隐藏）", out.display()), core::ToastKind::Success);
+        core::paths::open_path(out.parent().unwrap());
+        Ok(())
+    });
 }
 
 /* ---------------- BakaXL (Metro start screen) ---------------- */

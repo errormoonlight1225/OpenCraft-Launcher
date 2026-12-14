@@ -30,9 +30,9 @@ Prism 布局有自己的「用户界面」设置，和 Prism Launcher 一样分�
 
 - **主题**：系统 / Fusion / Dark / Bright，以及数据目录 `themes/` 里的自定义主题。自定义主题的 `theme.json` 与 Prism Launcher 格式相同（`name` + `colors` 里的 Qt 调色板角色），现有的 Prism 配色主题可以直接放进来用
 - **图标**：彩色、粗线、填充、扁平细线、单色浅色 / 深色
-- **猫猫**：实例列表右下角的背景图，可调透明度。放图片到 `catpacks/`，或放含 `catpack.json` 的文件夹（支持按日期切换的变体）
+- **猫猫**：实例列表右下角的背景猫，可调透明度，工具栏的猫按钮可以随时开关。默认自带一只猫，也可以放图片到 `catpacks/`，或放含 `catpack.json` 的文件夹（支持按日期切换的变体）
 
-| Prism · Dark + 猫猫 | Prism · 自定义 theme.json |
+| Prism · Dark + 默认猫猫 | Prism · 自定义 theme.json + 猫猫包 |
 | --- | --- |
 | ![](docs/screenshots/prism-dark-cat.png) | ![](docs/screenshots/prism-custom.png) |
 

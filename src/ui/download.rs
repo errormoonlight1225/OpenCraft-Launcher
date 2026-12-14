@@ -1,8 +1,8 @@
 //! Download page: game versions (with loaders), Modrinth content, modpacks.
 
-use super::theme::Layout;
+use super::theme::{mix, Layout};
 use super::widgets::*;
-use super::{tabbed, App};
+use super::App;
 use crate::core::{self, instances, loaders, modrinth, tasks, versions, ToastKind};
 use egui::{RichText, Ui, Vec2};
 use egui_phosphor::regular as ph;
@@ -19,7 +19,7 @@ pub struct State {
     loader_versions: Async<Vec<loaders::LoaderVersion>>,
     loader_for: String,
     loader_pick: usize,
-    open: [bool; 3],
+    open: [bool; 4],
     // modrinth
     query: String,
     query_for: String,
@@ -38,7 +38,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let tabs = [(ph::CUBE, "游戏版本"), (ph::PUZZLE_PIECE, "Mod"), (ph::PACKAGE, "整合包"), (ph::PAINT_BRUSH, "资源包"), (ph::SUN, "光影")];
     let mut tab = app.download.tab;
     let th = app.theme.clone();
-    tabbed(&th, ui, "download", &tabs, &mut tab, |ui, i| {
+    super::tabbed_groups(&th, ui, "download", &tabs, &[(0, "Minecraft"), (1, "社区资源")], &mut tab, |ui, i| {
         if i == 0 {
             game_versions(app, ui);
         } else {
@@ -77,63 +77,86 @@ fn game_versions(app: &mut App, ui: &mut Ui) {
         }
         let Some(m) = st.manifest.ok().cloned() else { return };
         let q = st.search.trim().to_lowercase();
-        let cats: [(&str, Vec<&versions::ManifestEntry>); 3] = [
+        let fool = |v: &versions::ManifestEntry| APRIL_FOOLS.contains(&v.id.as_str());
+        let cats: [(&str, Vec<&versions::ManifestEntry>); 4] = [
             ("正式版", m.versions.iter().filter(|v| v.kind == "release").collect()),
-            ("快照版", m.versions.iter().filter(|v| v.kind == "snapshot").collect()),
+            ("预览版", m.versions.iter().filter(|v| v.kind == "snapshot" && !fool(v)).collect()),
             ("远古版", m.versions.iter().filter(|v| v.kind.starts_with("old_")).collect()),
+            ("愚人节版", m.versions.iter().filter(|v| fool(v)).collect()),
         ];
-        // latest card
+        // latest card: one row per latest version
+        let fmt_time = |s: &str| -> String {
+            // 2025-07-17T20:04:00+00:00 -> 2025/07/17 20:04
+            let d = s.get(..10).unwrap_or("").replace('-', "/");
+            let h = s.get(11..16).unwrap_or("");
+            format!("{d} {h}").trim().to_string()
+        };
+        let mut picked: Option<String> = None;
         card(ui, &t, |ui| {
-            ui.label(RichText::new("最新版本").strong());
-            ui.horizontal(|ui| {
-                for (label, id) in [("正式版", m.latest_release()), ("快照", m.latest_snapshot())] {
-                    if let Some(id) = id {
-                        if ui.add(egui::Button::new(format!("{}  {label} {id}", ph::CUBE)).min_size(Vec2::new(180.0, 34.0))).clicked() {
-                            app.download.picked = Some(id.to_string());
-                            app.download.name = id.to_string();
-                        }
-                    }
+            ui.label(RichText::new("最新版本").strong().size(15.0));
+            ui.add_space(2.0);
+            for (what, id, loader) in [("最新正式版", m.latest_release(), "vanilla"), ("最新预览版", m.latest_snapshot(), "snapshot")] {
+                let Some(id) = id else { continue };
+                let time = m.versions.iter().find(|v| v.id == id).map(|v| fmt_time(&v.release_time)).unwrap_or_default();
+                if version_row(ui, &t, loader, id, &format!("{what}，发布于 {time}")) {
+                    picked = Some(id.to_string());
                 }
-            });
+            }
         });
         let st = &mut app.download;
+        if let Some(id) = picked {
+            st.picked = Some(id.clone());
+            st.name = id;
+        }
         for (ci, (label, list)) in cats.iter().enumerate() {
             let list: Vec<&&versions::ManifestEntry> = list.iter().filter(|v| q.is_empty() || v.id.to_lowercase().contains(&q)).collect();
             if list.is_empty() {
                 continue;
             }
-            let open = st.open[ci] || !q.is_empty() || ci == 0 && !st.open.iter().any(|o| *o);
-            let fold_open = card(ui, &t, |ui| {
-                let h = ui.horizontal(|ui| {
-                    ui.label(RichText::new(if open { ph::CARET_DOWN } else { ph::CARET_RIGHT }).color(t.weak));
-                    ui.label(RichText::new(format!("{label} ({})", list.len())).strong());
-                    ui.allocate_space(Vec2::new(ui.available_width(), 1.0));
-                });
-                let toggled = h.response.interact(egui::Sense::click()).clicked();
+            let open = st.open[ci] || !q.is_empty();
+            let mut toggled = false;
+            let mut pick = None;
+            card(ui, &t, |ui| {
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), egui::Sense::click());
+                ui.painter().text(r.left_center(), egui::Align2::LEFT_CENTER, format!("{label} ({})", list.len()), egui::FontId::proportional(15.0), t.text);
+                ui.painter().text(r.right_center(), egui::Align2::RIGHT_CENTER, if open { ph::CARET_UP } else { ph::CARET_DOWN }, egui::FontId::proportional(15.0), if resp.hovered() { t.accent } else { t.text });
+                toggled = resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
                 if open {
-                    ui.separator();
+                    ui.add_space(4.0);
                     for v in list.iter().take(if q.is_empty() { 300 } else { 1000 }) {
-                        let r = ui.horizontal(|ui| {
-                            instance_tile(ui, if v.kind == "release" { "vanilla" } else { "optifine" }, 26.0);
-                            ui.vertical(|ui| {
-                                ui.label(RichText::new(&v.id).strong());
-                                ui.label(weak(&t, v.release_time.get(..10).unwrap_or("")));
-                            });
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.button("安装").clicked()).inner
-                        });
-                        if r.inner || r.response.interact(egui::Sense::click()).clicked() {
-                            st.picked = Some(v.id.clone());
-                            st.name = v.id.clone();
+                        let loader = if v.kind == "release" { "vanilla" } else if ci == 3 { "fool" } else if v.kind == "snapshot" { "snapshot" } else { "old" };
+                        if version_row(ui, &t, loader, &v.id, &fmt_time(&v.release_time)) {
+                            pick = Some(v.id.clone());
                         }
                     }
                 }
-                toggled
             });
-            if fold_open {
+            if toggled {
                 st.open[ci] = !open;
+            }
+            if let Some(id) = pick {
+                st.picked = Some(id.clone());
+                st.name = id;
             }
         }
     });
+}
+
+/// April Fools versions in Mojang's manifest (they are listed as snapshots).
+const APRIL_FOOLS: &[&str] = &["15w14a", "1.RV-Pre1", "3D Shareware v1.34", "20w14infinite", "22w13oneblockatatime", "23w13a_or_b", "24w14potato", "25w14craftmine"];
+
+/// A clickable version row: block icon, version, grey subtitle.
+fn version_row(ui: &mut Ui, t: &super::theme::Theme, loader: &str, id: &str, sub: &str) -> bool {
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 46.0), egui::Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(r, 4.0, t.accent.gamma_multiply(0.08));
+    }
+    let icon = egui::Rect::from_min_size(egui::pos2(r.left() + 14.0, r.center().y - 15.0), Vec2::splat(30.0));
+    let mut iu = ui.new_child(egui::UiBuilder::new().max_rect(icon));
+    instance_tile(&mut iu, loader, 30.0);
+    ui.painter().text(egui::pos2(icon.right() + 12.0, r.center().y - 9.0), egui::Align2::LEFT_CENTER, id, egui::FontId::proportional(15.0), t.text);
+    ui.painter().text(egui::pos2(icon.right() + 12.0, r.center().y + 11.0), egui::Align2::LEFT_CENTER, sub, egui::FontId::proportional(12.0), t.weak);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 fn install_panel(app: &mut App, ui: &mut Ui) {
@@ -149,89 +172,179 @@ fn install_panel(app: &mut App, ui: &mut Ui) {
         let (l, m) = (loader_id.to_string(), mc.clone());
         st.loader_versions.start(move || loaders::versions_for(&l, &m).map_err(|e| e.0));
     }
-    super::scroll_page(ui, "dl-install", |ui| {
+    let full = ui.max_rect();
+    let mut start = false;
+    let mut cu = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(full.min, egui::pos2(full.right(), full.bottom() - 70.0))));
+    super::scroll_page(&mut cu, "dl-install", |ui| {
         let st = &mut app.download;
         ui.horizontal(|ui| {
             if ui.button(format!("{}  返回", ph::ARROW_LEFT)).clicked() {
                 st.picked = None;
             }
-            ui.heading(format!("安装 Minecraft {mc}"));
+            ui.label(RichText::new(format!("安装新游戏 - {mc}")).size(17.0));
         });
-        section(ui, &t, "实例名称", |ui| {
-            ui.add(egui::TextEdit::singleline(&mut st.name).desired_width(320.0));
+        // instance name
+        card(ui, &t, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("游戏实例名称").size(14.5));
+                ui.add_space(10.0);
+                ui.add(egui::TextEdit::singleline(&mut st.name).desired_width(280.0).margin(Vec2::new(10.0, 8.0)));
+            });
             if !instances::valid_name(&st.name) {
                 ui.colored_label(t.danger, "名称不能为空，也不能包含 \\ / : * ? \" < > |");
             } else if core::paths::version_json(&st.name).exists() && st.name != mc {
                 ui.colored_label(t.warn, "已存在同名实例");
             }
         });
-        section(ui, &t, "模组加载器", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (i, (id, name, desc)) in loaders::LOADERS.iter().enumerate() {
-                    let on = st.loader == i;
-                    let (icon, color) = loader_icon(id);
-                    let b = egui::Button::new(RichText::new(format!("{icon}  {name}")).color(if on { t.accent_text } else { t.text }))
-                        .fill(if on { t.accent } else { egui::Color32::TRANSPARENT })
-                        .min_size(Vec2::new(110.0, 34.0));
-                    let r = ui.add(b).on_hover_text(*desc);
-                    if r.clicked() {
-                        st.loader = i;
-                        let suffix = if i == 0 { String::new() } else { format!("-{name}") };
-                        if st.name.starts_with(&mc) {
-                            st.name = format!("{mc}{suffix}");
-                        }
+        // component cards: Minecraft + one per loader
+        let gap = 14.0;
+        let cols = ((ui.available_width() + gap) / (190.0 + gap)).floor().max(2.0) as usize;
+        let cw = (ui.available_width() - gap * (cols - 1) as f32) / cols as f32;
+        let ch = 150.0;
+        let n = loaders::LOADERS.len();
+        let mut clicked: Option<usize> = None;
+        let mut removed = false;
+        for row in 0..n.div_ceil(cols) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for col in 0..cols {
+                    let i = row * cols + col;
+                    if i >= n {
+                        break;
                     }
-                    let _ = color;
+                    let (r, resp) = ui.allocate_exact_size(Vec2::new(cw, ch), egui::Sense::click());
+                    let (id, name, desc) = loaders::LOADERS[i];
+                    let selectable = i > 0;
+                    // card body
+                    let radius = match t.layout {
+                        Layout::Pcl => 7,
+                        Layout::Hmcl => 3,
+                        Layout::Prism => 2,
+                        Layout::Baka => 0,
+                    };
+                    if matches!(t.layout, Layout::Pcl | Layout::Hmcl) {
+                        ui.painter().rect_filled(r.translate(Vec2::new(0.0, 2.0)), radius, egui::Color32::from_black_alpha(if t.dark { 60 } else { 22 }));
+                    }
+                    ui.painter().rect_filled(r, radius, if selectable && resp.hovered() { mix(t.panel, t.accent, 0.06) } else { t.panel });
+                    if t.layout == Layout::Prism {
+                        ui.painter().rect_stroke(r, radius, egui::Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+                    }
+                    let on = i == 0 || st.loader == i;
+                    if i > 0 && st.loader == i {
+                        ui.painter().rect_stroke(r, radius, egui::Stroke::new(1.5, t.accent), egui::StrokeKind::Inside);
+                    }
+                    let icon = egui::Rect::from_center_size(egui::pos2(r.center().x, r.top() + 38.0), Vec2::splat(40.0));
+                    let mut iu = ui.new_child(egui::UiBuilder::new().max_rect(icon));
+                    instance_tile(&mut iu, if i == 0 { "vanilla" } else { id }, 40.0);
+                    let title = if i == 0 { "Minecraft" } else { name };
+                    ui.painter().text(egui::pos2(r.center().x, r.top() + 78.0), egui::Align2::CENTER_CENTER, title, egui::FontId::proportional(15.0), t.text);
+                    let status = if i == 0 {
+                        mc.clone()
+                    } else if st.loader == i {
+                        if st.loader_versions.busy {
+                            "正在获取版本…".into()
+                        } else if let Some(list) = st.loader_versions.ok() {
+                            if list.is_empty() { format!("不支持 {mc}") } else { list.get(st.loader_pick).map(|v| v.version.clone()).unwrap_or_default() }
+                        } else {
+                            "获取失败".into()
+                        }
+                    } else if st.loader > 0 {
+                        format!("与 {} 不兼容", loaders::LOADERS[st.loader].1)
+                    } else {
+                        "不安装".into()
+                    };
+                    let scol = if on { t.text } else { t.weak };
+                    ui.painter().text(egui::pos2(r.center().x, r.top() + 100.0), egui::Align2::CENTER_CENTER, status, egui::FontId::proportional(13.5), scol);
+                    // bottom actions
+                    let ay = r.top() + 128.0;
+                    if i > 0 && st.loader == i {
+                        // remove + pick version
+                        let x_r = egui::Rect::from_center_size(egui::pos2(r.center().x - 22.0, ay), Vec2::splat(26.0));
+                        let xr = ui.interact(x_r, ui.scope_id().with(("ld-x", i)), egui::Sense::click()).on_hover_text("不安装");
+                        ui.painter().text(x_r.center(), egui::Align2::CENTER_CENTER, ph::X, egui::FontId::proportional(18.0), if xr.hovered() { t.danger } else { t.text });
+                        if xr.clicked() {
+                            removed = true;
+                        }
+                        let v_r = egui::Rect::from_center_size(egui::pos2(r.center().x + 22.0, ay), Vec2::splat(26.0));
+                        let mut vu = ui.new_child(egui::UiBuilder::new().max_rect(v_r));
+                        vu.style_mut().visuals.button_frame = false;
+                        if let Some(list) = st.loader_versions.ok().filter(|l| !l.is_empty()) {
+                            let vr = egui::containers::menu::MenuButton::new(RichText::new(ph::CLOCK_COUNTER_CLOCKWISE).size(18.0)).ui(&mut vu, |ui| {
+                                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                                    for (k, v) in list.iter().enumerate().take(300) {
+                                        if ui.selectable_label(k == st.loader_pick, format!("{}{}", v.version, if v.stable { "（推荐）" } else { "" })).clicked() {
+                                            st.loader_pick = k;
+                                        }
+                                    }
+                                });
+                            });
+                            vr.0.on_hover_text("选择版本");
+                        }
+                    } else if selectable && st.loader == 0 {
+                        ui.painter().text(egui::pos2(r.center().x, ay), egui::Align2::CENTER_CENTER, ph::ARROW_RIGHT, egui::FontId::proportional(18.0), if resp.hovered() { t.accent } else { t.text });
+                    }
+                    if selectable && resp.on_hover_text(desc).clicked() {
+                        clicked = Some(i);
+                    }
                 }
             });
-            if st.loader > 0 {
-                ui.add_space(4.0);
-                if st.loader_versions.busy {
-                    spinner_label(ui, "正在获取加载器版本…");
-                } else if let Some(e) = st.loader_versions.err() {
-                    ui.colored_label(t.danger, format!("获取失败：{e}"));
-                } else if let Some(list) = st.loader_versions.ok() {
-                    if list.is_empty() {
-                        ui.colored_label(t.warn, format!("{} 不支持 Minecraft {mc}", loaders::LOADERS[st.loader].1));
-                    } else {
-                        let cur = list.get(st.loader_pick).map(|v| format!("{}{}", v.version, if v.stable { "（推荐）" } else { "" })).unwrap_or_default();
-                        egui::ComboBox::from_id_salt("loader-ver").selected_text(cur).width(260.0).show_ui(ui, |ui| {
-                            for (i, v) in list.iter().enumerate().take(200) {
-                                ui.selectable_value(&mut st.loader_pick, i, format!("{}{}", v.version, if v.stable { "（推荐）" } else { "" }));
-                            }
-                        });
-                    }
-                }
+            ui.add_space(gap - 10.0);
+        }
+        if removed {
+            st.loader = 0;
+            if st.name.starts_with(&mc) {
+                st.name = mc.clone();
             }
-        });
-        let can = instances::valid_name(&st.name) && (st.loader == 0 || st.loader_versions.ok().map(|l| !l.is_empty()).unwrap_or(false));
-        ui.add_enabled_ui(can, |ui| {
-            if primary(ui, &t, format!("{}  开始安装", ph::DOWNLOAD_SIMPLE)).clicked() {
-                let name = st.name.trim().to_string();
-                let loader = loaders::LOADERS[st.loader].0.to_string();
-                let lv = st.loader_versions.ok().and_then(|l| l.get(st.loader_pick).cloned());
-                let mc2 = mc.clone();
-                tasks::spawn(format!("安装 {name}"), move |task| {
-                    let base = if loader == "vanilla" {
-                        versions::get_version_json(&mc2)?;
-                        mc2.clone()
-                    } else {
-                        loaders::install_loader(&loader, &mc2, lv.as_ref().ok_or("请选择加载器版本")?, Some(task))?
-                    };
-                    let id = instances::create_from(&base, &name)?;
-                    let v = versions::resolve(&id)?;
-                    let inst = instances::load(&id).ok_or("实例创建失败")?;
-                    core::install::install(&v, &inst.game_dir(), Some(task))?;
-                    let id2 = id.clone();
-                    crate::core::config::update(|c| c.selected_instance = Some(id2));
-                    core::toast(format!("{id} 安装完成"), ToastKind::Success);
-                    Ok(())
-                });
-                st.picked = None;
-                app.home.dirty = true;
+        } else if let Some(i) = clicked {
+            st.loader = i;
+            if st.name.starts_with(&mc) {
+                st.name = format!("{mc}-{}", loaders::LOADERS[i].1);
             }
-        });
+        }
+        if let Some(e) = st.loader_versions.err().filter(|_| st.loader > 0) {
+            ui.colored_label(t.danger, format!("获取加载器版本失败：{e}"));
+        }
     });
+    // raised install button, bottom-right
+    let st = &mut app.download;
+    let can = instances::valid_name(&st.name) && (st.loader == 0 || st.loader_versions.ok().map(|l| !l.is_empty()).unwrap_or(false));
+    let br = egui::Rect::from_min_size(egui::pos2(full.right() - 150.0, full.bottom() - 60.0), Vec2::new(130.0, 44.0));
+    let bresp = ui.interact(br, ui.scope_id().with("dl-install-go"), if can { egui::Sense::click() } else { egui::Sense::hover() });
+    if matches!(t.layout, Layout::Pcl | Layout::Hmcl) {
+        for k in 1..=3 {
+            ui.painter().rect_filled(br.translate(Vec2::new(0.0, k as f32)).expand(k as f32 * 0.5), t.radius, egui::Color32::from_black_alpha(16));
+        }
+    }
+    let fill = if !can { mix(t.accent, t.bg, 0.55) } else if bresp.hovered() { mix(t.accent, egui::Color32::WHITE, 0.1) } else { t.accent };
+    ui.painter().rect_filled(br, t.radius, fill);
+    ui.painter().text(br.center(), egui::Align2::CENTER_CENTER, "安装", egui::FontId::proportional(16.0), t.accent_text);
+    if bresp.on_hover_cursor(if can { egui::CursorIcon::PointingHand } else { egui::CursorIcon::NotAllowed }).clicked() {
+        start = true;
+    }
+    if start {
+        let name = st.name.trim().to_string();
+        let loader = loaders::LOADERS[st.loader].0.to_string();
+        let lv = st.loader_versions.ok().and_then(|l| l.get(st.loader_pick).cloned());
+        let mc2 = mc.clone();
+        tasks::spawn(format!("安装 {name}"), move |task| {
+            let base = if loader == "vanilla" {
+                versions::get_version_json(&mc2)?;
+                mc2.clone()
+            } else {
+                loaders::install_loader(&loader, &mc2, lv.as_ref().ok_or("请选择加载器版本")?, Some(task))?
+            };
+            let id = instances::create_from(&base, &name)?;
+            let v = versions::resolve(&id)?;
+            let inst = instances::load(&id).ok_or("实例创建失败")?;
+            core::install::install(&v, &inst.game_dir(), Some(task))?;
+            let id2 = id.clone();
+            crate::core::config::update(|c| c.selected_instance = Some(id2));
+            core::toast(format!("{id} 安装完成"), ToastKind::Success);
+            Ok(())
+        });
+        st.picked = None;
+        app.home.dirty = true;
+    }
 }
 
 fn content(app: &mut App, ui: &mut Ui, kind: &'static str) {

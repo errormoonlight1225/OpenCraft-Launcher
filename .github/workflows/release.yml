@@ -207,3 +207,5 @@ jobs:
           name: Open Craft Launcher ${{ github.event.inputs.tag || github.ref_name }}
           body_path: RELEASE_NOTES.md
           files: artifacts/*
+          # Any semver tag with a pre-release suffix (e.g. v1.0.0-beta.1) is a pre-release.
+          prerelease: ${{ contains(github.event.inputs.tag || github.ref_name, '-') }}

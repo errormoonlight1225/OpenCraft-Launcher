@@ -134,54 +134,43 @@ jobs:
           name: ${{ matrix.name }}
           path: dist/*
 
+  # macOS: Apple Silicon runner first (2-4 min). When that pool has no
+  # capacity GitHub eventually cancels the job; the Intel runner then takes
+  # over (much slower, but it gets a machine). Neither blocks the Windows /
+  # Linux release: macos-publish adds the zip to the release afterwards.
   macos:
     needs: verify
     name: macos-universal
-    # Intel runner: the hosted arm64 macOS pool is often out of capacity (jobs
-    # sat queued until GitHub cancelled them). Xcode on Intel cross-builds the
-    # arm64 half, and lipo joins both into the same universal .app.
-    runs-on: macos-15-intel
-    timeout-minutes: 60
+    runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-apple-darwin,aarch64-apple-darwin
       - uses: Swatinem/rust-cache@v2
-      - name: Build x86_64 (macOS 10.12+)
-        env:
-          MACOSX_DEPLOYMENT_TARGET: "10.12"
-        run: cargo build --locked --release --target x86_64-apple-darwin
-      - name: Build arm64 (macOS 11+)
-        env:
-          MACOSX_DEPLOYMENT_TARGET: "11.0"
-        run: cargo build --locked --release --target aarch64-apple-darwin
-      - name: Bundle .app
-        run: |
-          set -e
-          VERSION=$(grep -A3 'macro_rules! ocl_version' src/main.rs | grep -oE '"[^"]+"' | tr -d '"')
-          APP="dist/Open Craft Launcher.app"
-          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-          lipo -create -output "$APP/Contents/MacOS/opencraft-launcher" \
-            target/x86_64-apple-darwin/release/opencraft-launcher \
-            target/aarch64-apple-darwin/release/opencraft-launcher
-          SHORT=$(echo "$VERSION" | cut -d. -f1-3)
-          sed -e "s/@SHORT_VERSION@/$SHORT/g" -e "s/@VERSION@/$VERSION/g" assets/macos/Info.plist > "$APP/Contents/Info.plist"
-          ICONSET=$(mktemp -d)/icon.iconset
-          mkdir -p "$ICONSET"
-          for s in 16 32 128 256; do
-            sips -z $s $s assets/icon.png --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
-            d=$((s*2)); sips -z $d $d assets/icon.png --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
-          done
-          iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/icon.icns"
-          codesign --force --deep --sign - "$APP"
-          lipo -info "$APP/Contents/MacOS/opencraft-launcher"
-          otool -l target/x86_64-apple-darwin/release/opencraft-launcher | grep -A3 -E "LC_VERSION_MIN_MACOSX|LC_BUILD_VERSION" | head -8
-          (cd dist && ditto -c -k --keepParent "Open Craft Launcher.app" OpenCraftLauncher-macos-universal.zip)
-          rm -rf "$APP"
+      - run: tools/build-macos.sh
       - uses: actions/upload-artifact@v4
         with:
           name: macos-universal
+          path: dist/*
+
+  macos-intel:
+    needs: [verify, macos]
+    if: ${{ !cancelled() && needs.verify.result == 'success' && needs.macos.result != 'success' }}
+    name: macos-universal (Intel fallback)
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - run: tools/build-macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-universal-intel
           path: dist/*
 
   server-plugins:
@@ -211,7 +200,7 @@ jobs:
           path: dist/*
 
   release:
-    needs: [build, macos, server-plugins]
+    needs: [build, server-plugins]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -234,3 +223,29 @@ jobs:
           files: artifacts/*
           # Any semver tag with a pre-release suffix (e.g. v1.0.0-beta.1) is a pre-release.
           prerelease: ${{ contains(github.event.inputs.tag || github.ref_name, '-') }}
+
+  # Add the macOS zip to the published release and its line to SHA256SUMS.txt
+  # (the in-app updater only installs files listed there).
+  macos-publish:
+    needs: [release, macos, macos-intel]
+    if: ${{ !cancelled() && needs.release.result == 'success' && (needs.macos.result == 'success' || needs.macos-intel.result == 'success') }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: macos-universal*
+          path: mac
+          merge-multiple: true
+      - name: Upload to the release
+        run: |
+          set -e
+          cd mac
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p SHA256SUMS.txt -O SHA256SUMS.txt
+          grep -v ' OpenCraftLauncher-macos-universal.zip$' SHA256SUMS.txt > sums.tmp || true
+          sha256sum OpenCraftLauncher-macos-universal.zip >> sums.tmp
+          mv sums.tmp SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber OpenCraftLauncher-macos-universal.zip SHA256SUMS.txt

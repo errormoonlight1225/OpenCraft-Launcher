@@ -1,17 +1,20 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Open Craft Launcher：开源、跨平台的 Minecraft 启动器</title>
-<meta name="description" content="Open Craft Launcher 是一个用 Rust 编写的开源 Minecraft 启动器：四种界面布局、内置 Fabric / Quilt / Forge / NeoForge、多线程下载、Lua 插件、P2P 联机，支持 Windows、macOS、Linux 的 x64 与 arm64。">
+<title>Open Craft Launcher: an open-source, cross-platform Minecraft launcher</title>
+<meta name="description" content="Open Craft Launcher is an open-source Minecraft launcher written in Rust: four interface layouts, built-in Fabric / Quilt / Forge / NeoForge, multi-threaded downloads, Lua plugins and peer-to-peer multiplayer, for Windows, macOS and Linux on x64 and arm64.">
 <meta property="og:title" content="Open Craft Launcher">
-<meta property="og:description" content="开源、跨平台、可以用 Lua 插件扩展的 Minecraft 启动器。">
-<meta property="og:image" content="img/pcl.png">
+<meta property="og:description" content="An open-source, cross-platform Minecraft launcher you can extend with Lua plugins.">
+<meta property="og:image" content="https://errormoonlight1225.github.io/OpenCraft-Launcher/img/pcl.png">
 <meta name="theme-color" content="#0d1f16">
 <link rel="icon" href="logo.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.png">
+<link rel="alternate" hreflang="en" href="https://errormoonlight1225.github.io/OpenCraft-Launcher/">
+<link rel="alternate" hreflang="zh-CN" href="https://errormoonlight1225.github.io/OpenCraft-Launcher/zh/">
 <link rel="stylesheet" href="style.css">
+<script>try { if (localStorage.getItem("ocl-lang") === "zh") location.replace("zh/" + location.hash); } catch (e) {}</script>
 </head>
 <body>
 
@@ -19,12 +22,13 @@
   <div class="wrap nav-in">
     <a class="brand" href="#top"><img src="logo.svg" alt="" width="28" height="28"><span>Open Craft</span></a>
     <nav class="links">
-      <a href="#layouts">界面</a>
-      <a href="#features">特性</a>
-      <a href="#download">下载</a>
-      <a href="#plugins">插件</a>
-      <a href="#faq">常见问题</a>
+      <a href="#layouts">Layouts</a>
+      <a href="#features">Features</a>
+      <a href="#download">Download</a>
+      <a href="#plugins">Plugins</a>
+      <a href="#faq">FAQ</a>
     </nav>
+    <a class="lang" href="zh/" hreflang="zh-CN" data-lang="zh">中文</a>
     <a class="gh" href="https://github.com/errormoonlight1225/OpenCraft-Launcher" aria-label="GitHub">
       <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
       <span>GitHub</span>
@@ -35,20 +39,20 @@
 <section class="hero">
   <div class="wrap hero-in">
     <div class="hero-text">
-      <p class="eyebrow"><span class="dot"></span><span id="ver">最新版本</span> · 开源 · MIT 许可</p>
-      <h1>一个启动器，<br>四种你熟悉的样子。</h1>
-      <p class="lead">Open Craft Launcher 是用 Rust 写成的 Minecraft 启动器。PCL、HMCL、Prism、BakaXL 风格的界面随你切换；内置模组加载器安装、多线程下载、Lua 插件和点对点联机。</p>
+      <p class="eyebrow"><span class="dot"></span><span id="ver">Latest release</span> · Open source · MIT</p>
+      <h1>One launcher.<br>Four looks you already know.</h1>
+      <p class="lead">Open Craft Launcher is a Minecraft launcher written in Rust. Switch between PCL, HMCL, Prism and BakaXL style layouts; mod loaders, multi-threaded downloads, Lua plugins and peer-to-peer multiplayer are built in.</p>
       <div class="cta">
         <a class="btn primary" id="dl-main" href="https://github.com/errormoonlight1225/OpenCraft-Launcher/releases/latest">
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 3a1 1 0 0 1 1 1v9.59l3.3-3.3a1 1 0 1 1 1.4 1.42l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 1 1 1.4-1.42l3.3 3.3V4a1 1 0 0 1 1-1zM5 19a1 1 0 0 1 1-1h12a1 1 0 1 1 0 2H6a1 1 0 0 1-1-1z"/></svg>
-          <span><b id="dl-label">下载 Open Craft Launcher</b><small id="dl-sub">Windows · macOS · Linux</small></span>
+          <span><b id="dl-label">Download Open Craft Launcher</b><small id="dl-sub">Windows · macOS · Linux</small></span>
         </a>
-        <a class="btn ghost" href="#download">其他平台与版本</a>
+        <a class="btn ghost" href="#download">Other platforms</a>
       </div>
-      <p class="plats">Windows 10+ · macOS 10.12+ · Linux　|　x64 · arm64</p>
+      <p class="plats">Windows 10+ · macOS 10.12+ · Linux　|　x64 · arm64　|　Interface in Simplified Chinese</p>
     </div>
     <div class="hero-shot">
-      <div class="window"><img src="img/pcl.png" width="1000" height="640" alt="Open Craft Launcher 的 PCL 风格主界面"></div>
+      <div class="window"><img src="img/pcl.png" width="1000" height="640" alt="Open Craft Launcher's PCL-style home screen"></div>
       <div class="window back"><img src="img/pcl-dark.png" width="1000" height="640" alt="" loading="lazy"></div>
     </div>
   </div>
@@ -56,133 +60,133 @@
 
 <section class="layouts" id="layouts">
   <div class="wrap">
-    <h2>换的不只是颜色</h2>
-    <p class="sub">导航、首页、页面切换方式都会跟着布局一起变。每种布局都有浅色、深色和跟随系统，主题色和背景图可以自己选。</p>
+    <h2>More than a color swap</h2>
+    <p class="sub">Navigation, the home page and how pages switch all change with the layout. Every layout has light, dark and follow-system modes, plus your own accent color and background image.</p>
     <div class="tabs" role="tablist">
-      <button role="tab" aria-selected="true" data-shot="pcl">PCL 风格<small>默认</small></button>
-      <button role="tab" aria-selected="false" data-shot="hmcl">HMCL 风格<small>侧栏 + 卡片</small></button>
-      <button role="tab" aria-selected="false" data-shot="prism">Prism 风格<small>工具栏 + 实例网格</small></button>
-      <button role="tab" aria-selected="false" data-shot="bakaxl">BakaXL 风格<small>Metro 磁贴</small></button>
+      <button role="tab" aria-selected="true" data-shot="pcl">PCL style<small>Default</small></button>
+      <button role="tab" aria-selected="false" data-shot="hmcl">HMCL style<small>Sidebar + cards</small></button>
+      <button role="tab" aria-selected="false" data-shot="prism">Prism style<small>Toolbar + instance grid</small></button>
+      <button role="tab" aria-selected="false" data-shot="bakaxl">BakaXL style<small>Metro tiles</small></button>
     </div>
     <div class="stage">
-      <img id="layout-img" src="img/pcl.png" width="1000" height="640" alt="PCL 风格界面">
+      <img id="layout-img" src="img/pcl.png" width="1000" height="640" alt="PCL-style layout">
     </div>
-    <p class="caption" id="layout-cap">顶栏「启动 / 下载 / 设置 / 工具」，左侧账户与启动按钮，右侧是最近游玩和快捷入口。</p>
+    <p class="caption" id="layout-cap">A top bar with Launch / Download / Settings / Tools, your account and the launch button on the left, recent instances and shortcuts on the right.</p>
   </div>
 </section>
 
 <section class="features" id="features">
   <div class="wrap">
-    <h2>该有的都有，而且不卡</h2>
-    <p class="sub">原生程序，不带浏览器内核。安装包只有 6 到 17 MB，打开就能用。</p>
+    <h2>Everything you need, none of the lag</h2>
+    <p class="sub">A native app with no embedded browser. Downloads are 6–17 MB and it opens right away.</p>
     <div class="grid">
       <article>
         <div class="ic">⛏</div>
-        <h3>游戏与模组加载器</h3>
-        <p>正式版、快照、远古版本都能装。Fabric、Quilt、Forge、NeoForge <b>内置</b>安装，自动选择并下载合适的 Java。</p>
+        <h3>Game versions &amp; mod loaders</h3>
+        <p>Install releases, snapshots and old versions. Fabric, Quilt, Forge and NeoForge installs are <b>built in</b>, and the right Java is picked and downloaded for you.</p>
       </article>
       <article>
         <div class="ic">⚡</div>
-        <h3>多线程下载</h3>
-        <p>大文件分块并行下载，断掉的块单独重试；支持 BMCLAPI 镜像，下载后校验哈希。游戏、模组、插件和启动器更新都用它。</p>
+        <h3>Multi-threaded downloads</h3>
+        <p>Large files are split into chunks downloaded in parallel, and a failed chunk is retried on its own. BMCLAPI mirror support and hash checks included. Games, mods, plugins and launcher updates all use it.</p>
       </article>
       <article>
         <div class="ic">📦</div>
-        <h3>Modrinth 一站搞定</h3>
-        <p>搜索安装 Mod、整合包（.mrpack）、资源包和光影，自动处理前置。模组可以单独启用、停用。</p>
+        <h3>Modrinth, built in</h3>
+        <p>Search and install mods, modpacks (.mrpack), resource packs and shaders, with dependencies handled for you. Turn single mods on and off.</p>
       </article>
       <article>
         <div class="ic">👤</div>
-        <h3>三种账户</h3>
-        <p>微软正版登录、离线账户，以及 authlib-injector 外置登录（LittleSkin 等皮肤站，支持多角色）。</p>
+        <h3>Three kinds of accounts</h3>
+        <p>Microsoft accounts, offline accounts, and authlib-injector (LittleSkin and other skin sites, with multiple profiles).</p>
       </article>
       <article>
         <div class="ic">🌐</div>
-        <h3>OpenCraft 联机</h3>
-        <p>先试直连和 UDP 打洞，不通才走中继，全程 QUIC 加密。房间码加密码，大厅和房间都能聊天。默认关闭，不开启就不联网。</p>
+        <h3>OpenCraft multiplayer</h3>
+        <p>Direct connections and UDP hole punching first, a relay only when those fail, all QUIC-encrypted. Room codes with passwords and lobby and room chat. Off by default: nothing goes online until you turn it on.</p>
       </article>
       <article>
         <div class="ic">🔄</div>
-        <h3>服务器模组同步</h3>
-        <p>给实例填一个清单地址，每次启动前自动下载、更新、删除模组。服主改了模组，玩家不用手动跟进。</p>
+        <h3>Server mod sync</h3>
+        <p>Give an instance a manifest URL and it downloads, updates and removes mods before every launch. When the server owner changes the mods, players don't have to.</p>
       </article>
       <article>
         <div class="ic">🩺</div>
-        <h3>崩溃分析</h3>
-        <p>游戏崩溃时自动分析常见原因：内存不足、Java 版本不对、Mod 冲突、缺少前置……告诉你下一步该做什么。</p>
+        <h3>Crash analysis</h3>
+        <p>When the game crashes, common causes are spotted for you: not enough memory, the wrong Java, mod conflicts, missing dependencies… along with what to do next.</p>
       </article>
       <article>
         <div class="ic">⬆</div>
-        <h3>自动更新</h3>
-        <p>像 PCL、HMCL 一样原地替换并自动重启。只从官方 GitHub 发布获取，必须通过 SHA-256 校验。</p>
+        <h3>Automatic updates</h3>
+        <p>Like PCL and HMCL, the launcher replaces itself in place and restarts. Updates come only from the official GitHub releases and must pass a SHA-256 check.</p>
       </article>
       <article>
         <div class="ic">🧰</div>
-        <h3>百宝箱</h3>
-        <p>清理游戏垃圾、今日人品、下载正版皮肤、瞅眼服务器、皮肤头像生成器。当然还有「千万别点」。</p>
+        <h3>Toolbox</h3>
+        <p>Clean up game junk, today's luck, download a premium player's skin, ping a server, make an avatar from a skin. And, of course, the button you shouldn't press.</p>
       </article>
     </div>
 
     <div class="split">
       <div>
-        <h3>为每个平台单独优化</h3>
+        <h3>Tuned for every platform</h3>
         <ul class="ticks">
-          <li>Apple Silicon 原生运行，macOS 一个通用包同时支持 Intel 和 M 系列芯片</li>
-          <li>Windows 进程优先级、Linux GL 线程优化、G1 GC 参数调优</li>
-          <li>每个实例独立设置内存、Java、JVM 参数、窗口大小和自动进服</li>
-          <li>便携模式：数据放在程序旁边，拷到 U 盘就能走</li>
-          <li>同时提供命令行，服务器和脚本也能装版本、启动游戏、开联机房间</li>
+          <li>Runs natively on Apple Silicon; one universal macOS download covers Intel and M-series Macs</li>
+          <li>Windows process priority, Linux GL threading and G1 GC tuning</li>
+          <li>Per-instance memory, Java, JVM arguments, window size and auto-join server</li>
+          <li>Portable mode: keep your data next to the app and carry it on a USB stick</li>
+          <li>A command line too, so servers and scripts can install versions, launch the game and host multiplayer rooms</li>
         </ul>
       </div>
-      <div class="window small"><img src="img/toolbox.png" width="1000" height="640" alt="百宝箱界面" loading="lazy"></div>
+      <div class="window small"><img src="img/toolbox.png" width="1000" height="640" alt="The Toolbox page" loading="lazy"></div>
     </div>
   </div>
 </section>
 
 <section class="download" id="download">
   <div class="wrap">
-    <h2>下载</h2>
-    <p class="sub">所有文件都来自 <a href="https://github.com/errormoonlight1225/OpenCraft-Launcher/releases/latest">GitHub Releases</a>，可以用发布里的 <code>SHA256SUMS.txt</code> 校验。<span id="ver-line"></span></p>
+    <h2>Download</h2>
+    <p class="sub">Every file comes from <a href="https://github.com/errormoonlight1225/OpenCraft-Launcher/releases/latest">GitHub Releases</a> and can be verified with the release's <code>SHA256SUMS.txt</code>.<span id="ver-line"></span></p>
     <div class="cards">
       <div class="card" data-os="windows">
         <h3><span class="os">🪟</span> Windows</h3>
         <p class="req">Windows 10 / 11</p>
-        <a class="btn primary sm" data-file="OpenCraftLauncher-windows-x64.exe">x64 安装版 .exe</a>
-        <a class="btn line sm" data-file="OpenCraftLauncher-windows-x64-portable.zip">x64 便携版 .zip</a>
+        <a class="btn primary sm" data-file="OpenCraftLauncher-windows-x64.exe">x64 installer .exe</a>
+        <a class="btn line sm" data-file="OpenCraftLauncher-windows-x64-portable.zip">x64 portable .zip</a>
         <a class="btn line sm" data-file="OpenCraftLauncher-windows-arm64.exe">arm64 .exe</a>
-        <a class="btn line sm" data-file="OpenCraftLauncher-windows-arm64-portable.zip">arm64 便携版 .zip</a>
+        <a class="btn line sm" data-file="OpenCraftLauncher-windows-arm64-portable.zip">arm64 portable .zip</a>
       </div>
       <div class="card" data-os="mac">
         <h3><span class="os">🍎</span> macOS</h3>
-        <p class="req">10.12 及以上 · Intel 与 Apple Silicon 通用</p>
-        <a class="btn primary sm" data-file="OpenCraftLauncher-macos-universal.zip">通用版 .zip</a>
-        <p class="note">解压后把 app 拖进「应用程序」。没有公证，第一次打开请右键 →「打开」。</p>
+        <p class="req">10.12 or later · Intel and Apple Silicon</p>
+        <a class="btn primary sm" data-file="OpenCraftLauncher-macos-universal.zip">Universal .zip</a>
+        <p class="note">Unzip and drag the app into Applications. The app isn't notarized, so the first time, right-click it and choose Open.</p>
       </div>
       <div class="card" data-os="linux">
         <h3><span class="os">🐧</span> Linux</h3>
-        <p class="req">需要 OpenGL 驱动和 libxkbcommon</p>
+        <p class="req">Needs OpenGL drivers and libxkbcommon</p>
         <a class="btn primary sm" data-file="OpenCraftLauncher-linux-x64.AppImage">x64 .AppImage</a>
         <a class="btn line sm" data-file="OpenCraftLauncher-linux-x64.deb">x64 .deb</a>
         <a class="btn line sm" data-file="OpenCraftLauncher-linux-arm64.AppImage">arm64 .AppImage</a>
         <a class="btn line sm" data-file="OpenCraftLauncher-linux-arm64.deb">arm64 .deb</a>
       </div>
     </div>
-    <p class="more">服主需要的 Paper 插件和 Fabric 服务端模组（OC 远程服务）也在同一个发布里。<a href="https://github.com/errormoonlight1225/OpenCraft-Launcher/releases">查看全部版本与更新日志 →</a></p>
+    <p class="more">The Paper plugin and Fabric server mod for server owners (OC Remote) are in the same release. <a href="https://github.com/errormoonlight1225/OpenCraft-Launcher/releases">All releases and changelogs →</a></p>
   </div>
 </section>
 
 <section class="plugins" id="plugins">
   <div class="wrap split">
     <div>
-      <h2>用 Lua 改造它</h2>
-      <p class="sub left">插件可以修改启动参数、添加页面和操作、注册主题，也能调用 HTTP、文件和进程。插件商店自带官方源，也可以添加第三方源，一个 <code>index.json</code> 就能托管在 GitHub 上。</p>
-      <p><a class="btn line" href="https://github.com/errormoonlight1225/OpenCraft-Launcher/blob/main/docs/PLUGINS.md">插件开发文档</a>
-         <a class="btn line" href="https://github.com/errormoonlight1225/OpenCraft-Launcher/blob/main/docs/SERVER_SYNC.md">服务器同步文档</a></p>
+      <h2>Make it yours with Lua</h2>
+      <p class="sub left">Plugins can change launch arguments, add pages and actions, register themes, and use HTTP, files and processes. The plugin store comes with an official source, and you can add your own: a single <code>index.json</code> hosted on GitHub is enough.</p>
+      <p><a class="btn line" href="https://github.com/errormoonlight1225/OpenCraft-Launcher/blob/main/docs/PLUGINS.md">Plugin API docs</a>
+         <a class="btn line" href="https://github.com/errormoonlight1225/OpenCraft-Launcher/blob/main/docs/SERVER_SYNC.md">Server sync docs</a></p>
     </div>
-    <pre class="code"><code><span class="c">-- main.lua：每次启动前给游戏加一个 JVM 参数</span>
+    <pre class="code"><code><span class="c">-- main.lua: add a JVM argument before every launch</span>
 oc.<span class="f">on</span>(<span class="s">"launch:before"</span>, <span class="k">function</span>(ctx)
   <span class="f">table.insert</span>(ctx.jvm, <span class="s">"-Dfile.encoding=UTF-8"</span>)
-  oc.<span class="f">notify</span>(<span class="s">"正在启动 "</span> .. ctx.instance, <span class="s">"info"</span>)
+  oc.<span class="f">notify</span>(<span class="s">"Launching "</span> .. ctx.instance, <span class="s">"info"</span>)
   <span class="k">return</span> ctx
 <span class="k">end</span>)</code></pre>
   </div>
@@ -190,30 +194,34 @@ oc.<span class="f">on</span>(<span class="s">"launch:before"</span>, <span class
 
 <section class="faq" id="faq">
   <div class="wrap">
-    <h2>常见问题</h2>
+    <h2>FAQ</h2>
     <details>
-      <summary>它和 PCL、HMCL、Prism、BakaXL 是什么关系？</summary>
-      <p>没有关系。Open Craft Launcher 是独立开发的开源项目，只是提供与这些启动器相似的界面布局，方便习惯它们的玩家上手；没有使用它们的素材。PCL CE 部分文案按 Apache-2.0 许可引用，详见仓库里的 NOTICE。</p>
+      <summary>Is the launcher available in English?</summary>
+      <p>Not yet. The interface is currently in Simplified Chinese only. The documentation on GitHub includes English versions of the multiplayer terms and the OC Remote disclaimer.</p>
     </details>
     <details>
-      <summary>Windows 提示「已保护你的电脑」怎么办？</summary>
-      <p>安装包没有购买代码签名证书，SmartScreen 会提示未知发布者。点「更多信息」→「仍要运行」即可。不放心的话可以用 SHA256SUMS.txt 校验文件，或者从源码自己构建。</p>
+      <summary>How is it related to PCL, HMCL, Prism or BakaXL?</summary>
+      <p>It isn't. Open Craft Launcher is an independent open-source project that offers layouts similar to those launchers, so their users feel at home; it doesn't use their assets. Some PCL CE wording is used under the Apache-2.0 license; see NOTICE in the repository.</p>
     </details>
     <details>
-      <summary>macOS 打不开，提示「无法验证开发者」？</summary>
-      <p>在「应用程序」里右键 app →「打开」，然后在弹窗里再点一次「打开」。之后就能正常双击打开了。</p>
+      <summary>Windows says "Windows protected your PC". What now?</summary>
+      <p>The installer isn't signed with a paid code-signing certificate, so SmartScreen warns about an unknown publisher. Click "More info", then "Run anyway". If you'd rather check first, verify the file against SHA256SUMS.txt or build it from source.</p>
     </details>
     <details>
-      <summary>数据存在哪里？能放到 U 盘吗？</summary>
-      <p>Windows 在 <code>%APPDATA%\OpenCraftLauncher</code>，macOS 在 <code>~/Library/Application Support/OpenCraftLauncher</code>，Linux 在 <code>~/.local/share/OpenCraftLauncher</code>。在程序旁边放一个名为 <code>portable</code> 的空文件（或直接用 Windows 便携版）就会把数据存在程序旁边。也可以在设置里改用已有的 <code>.minecraft</code>。</p>
+      <summary>macOS says the developer can't be verified.</summary>
+      <p>In Applications, right-click the app, choose Open, then click Open again in the dialog. After that it opens normally with a double-click.</p>
     </details>
     <details>
-      <summary>联机会不会偷偷连服务器？</summary>
-      <p>不会。OpenCraft 联机和 OC 远程服务默认都是关闭的，不开启就不会连接任何联机服务器。开启时需要同意用户协议并登录；远程服务每个权限都要单独勾选，服务器第一次发指令时还会弹窗问你是否信任。</p>
+      <summary>Where is my data? Can I run it from a USB stick?</summary>
+      <p>Windows: <code>%APPDATA%\OpenCraftLauncher</code>. macOS: <code>~/Library/Application Support/OpenCraftLauncher</code>. Linux: <code>~/.local/share/OpenCraftLauncher</code>. Put an empty file named <code>portable</code> next to the app (or use the Windows portable zip) to keep data next to the app instead. You can also point it at an existing <code>.minecraft</code> in Settings.</p>
     </details>
     <details>
-      <summary>怎么更新？</summary>
-      <p>启动器会按「设置 → 关于 → 软件更新」里的选项检查更新，下载、校验完成后替换自身并自动重启。1.0.0.1 及更早的版本请手动下载一次新版。</p>
+      <summary>Does multiplayer connect to servers behind my back?</summary>
+      <p>No. OpenCraft multiplayer and OC Remote are both off by default; while they're off, the launcher connects to no multiplayer service. Turning them on requires accepting the terms and signing in, OC Remote permissions are granted one by one, and each server asks for your trust the first time it sends a command.</p>
+    </details>
+    <details>
+      <summary>How do updates work?</summary>
+      <p>The launcher checks for updates according to Settings → About → Software update (设置 → 关于 → 软件更新), then downloads, verifies, replaces itself and restarts. Version 1.0.0.1 and earlier need to download the new version manually once.</p>
     </details>
   </div>
 </section>
@@ -221,8 +229,8 @@ oc.<span class="f">on</span>(<span class="s">"launch:before"</span>, <span class
 <footer class="foot">
   <div class="wrap foot-in">
     <div class="brand"><img src="logo.svg" alt="" width="24" height="24"><span>Open Craft Launcher</span></div>
-    <p>MIT 许可开源 · <a href="https://github.com/errormoonlight1225/OpenCraft-Launcher">源代码</a> · <a href="https://github.com/errormoonlight1225/OpenCraft-Launcher/issues">问题反馈</a> · <a href="https://github.com/errormoonlight1225/OpenCraft-Launcher/blob/main/docs/OPENCRAFT_NETWORK_TERMS.md">联机用户协议</a></p>
-    <p class="fine">Open Craft Launcher 不是 Minecraft 官方产品，与 Mojang Studios 和 Microsoft 没有关联。Minecraft 是 Mojang Synergies AB 的商标。</p>
+    <p>Open source under the MIT license · <a href="https://github.com/errormoonlight1225/OpenCraft-Launcher">Source code</a> · <a href="https://github.com/errormoonlight1225/OpenCraft-Launcher/issues">Report an issue</a> · <a href="https://github.com/errormoonlight1225/OpenCraft-Launcher/blob/main/docs/OPENCRAFT_NETWORK_TERMS.en.md">Multiplayer terms</a> · <a href="zh/" hreflang="zh-CN" data-lang="zh">中文</a></p>
+    <p class="fine">Open Craft Launcher is not an official Minecraft product and is not associated with Mojang Studios or Microsoft. Minecraft is a trademark of Mojang Synergies AB.</p>
   </div>
 </footer>
 

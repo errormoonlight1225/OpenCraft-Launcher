@@ -36,6 +36,8 @@ section { padding: 88px 0; }
 .links { display: flex; gap: 22px; margin-left: auto; }
 .links a, .gh { color: rgba(255, 255, 255, .78); font-size: 15px; }
 .links a:hover, .gh:hover { color: #fff; text-decoration: none; }
+.lang { color: rgba(255, 255, 255, .78); font-size: 14px; padding: 6px 10px; border-radius: 8px; }
+.lang:hover { color: #fff; background: rgba(255, 255, 255, .08); text-decoration: none; }
 .gh { display: flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid rgba(255, 255, 255, .18); border-radius: 8px; }
 
 /* hero */
@@ -150,7 +152,8 @@ details p { margin: 0 0 16px; color: var(--ink-2); }
 @media (max-width: 640px) {
   section { padding: 64px 0; }
   .links { display: none; }
-  .gh { margin-left: auto; }
+  .lang { margin-left: auto; }
+  .gh span { display: none; }
   .grid { grid-template-columns: 1fr; }
   .tabs button { min-width: 0; flex: 1 1 40%; }
 }

@@ -8,7 +8,7 @@
 
 Windows · macOS 10.12+ · Linux　|　x64 · arm64
 
-[下载](https://github.com/errormoonlight1225/OpenCraft-Launcher/releases/latest) · [插件开发](docs/PLUGINS.md) · [服务器同步](docs/SERVER_SYNC.md) · [联机服务器](server/README.md)
+[官网](https://errormoonlight1225.github.io/OpenCraft-Launcher/) · [下载](https://github.com/errormoonlight1225/OpenCraft-Launcher/releases/latest) · [插件开发](docs/PLUGINS.md) · [服务器同步](docs/SERVER_SYNC.md) · [联机服务器](server/README.md)
 
 </div>
 
@@ -41,7 +41,7 @@ Prism 布局有自己的「用户界面」设置，和 Prism Launcher 一样分�
 - 下载任意正式版 / 快照 / 远古版本，**内置** Fabric、Quilt、Forge、NeoForge 安装（不需要插件）
 - 自动选择并下载合适的 Java（Mojang 官方运行时，或 Eclipse Temurin）
 - 版本隔离、每个实例独立的内存 / Java / JVM 参数 / 窗口大小 / 自动进服
-- BMCLAPI 镜像（自动 / 官方 / 镜像三种模式），多线程下载，失败重试和哈希校验
+- BMCLAPI 镜像（自动 / 官方 / 镜像三种模式），多线程分块下载，失败重试和哈希校验
 - Modrinth 搜索并安装 Mod、整合包（.mrpack）、资源包、光影，自动处理前置
 - 模组启用 / 禁用、存档备份、导出启动脚本、修复文件
 - 崩溃时自动分析常见原因（内存不足、Java 版本不对、Mod 冲突、缺少前置……）
@@ -79,7 +79,7 @@ Prism 布局有自己的「用户界面」设置，和 Prism Launcher 一样分�
 - 插件商店：官方源在本仓库 [`plugin-source/`](plugin-source)，也可以添加第三方源
 - 本地安装文件夹、.zip 或 .ocplugin
 
-**自更新**：设置 → 关于 →「检查更新」，只从本项目官方 GitHub 发布检查并下载，经 SHA-256 校验。游戏服务器和插件无法触发或替换安装包。
+**自动更新**：像 PCL / HMCL 一样，下载并校验新版后原地替换启动器、自动重启。每种布局用自己的更新界面；设置 → 关于 → 软件更新 可以选更新通道和自动更新方式。只从本项目官方 GitHub 发布获取，必须通过 SHA-256 校验，游戏服务器和插件无法触发或替换安装包。
 
 **还有**：「千万别点」、「你知道吗」、游戏日志查看器、系统信息、便携模式
 
@@ -122,7 +122,7 @@ opencraft-launcher --net-login --net-user 名字 --net-pass 密码  # 登录 Ope
 opencraft-launcher --net-login --net-mc                        # 用当前 Minecraft 账户登录
 opencraft-launcher --remote-session 生存服 --address mc.example.com  # 不开游戏，手动连接远程服务（调试插件用）
 opencraft-launcher --check-update                            # 检查官方是否有新版本
-opencraft-launcher --self-update                             # 下载并校验对应平台的安装包（不会自动运行）
+opencraft-launcher --self-update                             # 下载、校验并替换为新版本（下次打开生效）
 ```
 
 ## 从源码构建

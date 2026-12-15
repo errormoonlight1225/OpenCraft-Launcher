@@ -47,10 +47,13 @@ fn main() {
     remote::init();
     let args: Vec<String> = std::env::args().collect();
     if let Some(code) = cli::main(&args) {
+        core::config::flush();
         std::process::exit(code);
     }
     log::info!("Open Craft Launcher {} on {}", core::VERSION, core::platform::os_display());
-    if let Err(e) = ui::run() {
+    let r = ui::run();
+    core::config::flush();
+    if let Err(e) = r {
         log::error!("fatal: {e}");
         eprintln!("{e}");
         std::process::exit(1);

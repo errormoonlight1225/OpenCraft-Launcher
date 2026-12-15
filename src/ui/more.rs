@@ -3,7 +3,7 @@
 use super::widgets::*;
 use super::{tabbed, App};
 use crate::core::{self, config, launch, paths, platform, ToastKind};
-use egui::{Align2, Color32, FontId, RichText, Ui, Vec2};
+use egui::{Color32, RichText, Ui, Vec2};
 use egui_phosphor::regular as ph;
 
 #[derive(Default)]
@@ -14,6 +14,7 @@ pub struct State {
     log_levels: [bool; 4],
     levels_init: bool,
     pub beta: super::beta::State,
+    luck: Option<(u32, &'static str)>,
 }
 
 pub const TIPS: &[&str] = &[
@@ -43,82 +44,100 @@ pub const TIPS: &[&str] = &[
     "可以把 .mrpack 整合包直接拖进「实例」页面导入。",
 ];
 
-const PRANK_TEXT: &[&str] = &["都说了千万别点！", "你还点？", "检测到好奇心溢出", "正在格式化 C 盘…开玩笑的", "苦力怕正在你身后", "恭喜你发现了彩蛋", "再点一次试试？", "启动器已经记住你了"];
+/// Effects of 「千万别点」. They act on the page itself and always end by
+/// returning it to normal (the transform is recomputed every frame).
+const PRANK_EFFECTS: &[(&str, f64)] = &[
+    ("缩小页面", 4.0),
+    ("抖动", 2.5),
+    ("漂移", 4.0),
+    ("心跳", 3.0),
+    ("彩虹", 3.5),
+    ("飞走", 3.0),
+];
 
+/// The 「千万别点」 button: ask first (every answer is 「确定」).
 pub fn dont_click(app: &mut App) {
-    let n = config::get().dont_click_count + 1;
-    config::update(|c| c.dont_click_count = n);
-    let kind = (n + (platform::now_ms() % 3) as u32) % 6;
-    app.prank = super::Prank { kind, until: app.frame_time + if kind == 4 { 6.0 } else { 3.5 }, started: app.frame_time };
-    core::toast(format!("{}（第 {n} 次）", PRANK_TEXT[(n as usize) % PRANK_TEXT.len()]), ToastKind::Warn);
-    if n == 10 {
-        core::toast("成就解锁：手贱的冒险家", ToastKind::Success);
+    if app.prank.until <= app.frame_time {
+        app.prank_dialog.open = true;
     }
 }
 
+/// Called when one of the three 「确定」 is pressed.
+pub fn dont_click_confirmed(app: &mut App) {
+    let n = config::get().dont_click_count + 1;
+    config::update(|c| c.dont_click_count = n);
+    // Never the same effect twice in a row.
+    let mut kind = ((platform::now_ms() / 7) % PRANK_EFFECTS.len() as u64) as u32;
+    if kind == app.prank.kind && n > 1 {
+        kind = (kind + 1) % PRANK_EFFECTS.len() as u32;
+    }
+    let dur = PRANK_EFFECTS[kind as usize].1;
+    app.prank = super::Prank { kind, until: app.frame_time + dur, started: app.frame_time };
+    if n == 10 {
+        core::toast("成就解锁：手贱的冒险家（点了 10 次「千万别点」）", ToastKind::Success);
+    }
+}
+
+fn smooth(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// Page transform for the running effect; identity when none is running.
+pub fn prank_transform(p: &super::Prank, now: f64, full: egui::Rect) -> egui::emath::TSTransform {
+    use egui::emath::TSTransform;
+    if p.until <= now {
+        return TSTransform::IDENTITY;
+    }
+    let el = (now - p.started) as f32;
+    let dur = (p.until - p.started) as f32;
+    let t = (el / dur).clamp(0.0, 1.0);
+    let c = full.center().to_vec2();
+    // scale `s` around the page centre, then move by `o`
+    let make = |s: f32, o: Vec2| TSTransform::new(c * (1.0 - s) + o, s);
+    match p.kind {
+        0 => {
+            // shrink to a third, hold, grow back
+            let k = if t < 0.3 { smooth(t / 0.3) } else if t > 0.7 { 1.0 - smooth((t - 0.7) / 0.3) } else { 1.0 };
+            make(1.0 - 0.68 * k, Vec2::ZERO)
+        }
+        1 => {
+            let a = 14.0 * (1.0 - t);
+            let k = el * 55.0;
+            make(1.0, Vec2::new(k.sin() * a, (k * 1.37).cos() * a * 0.6))
+        }
+        2 => {
+            let env = (t * std::f32::consts::PI).sin();
+            let ang = t * std::f32::consts::TAU * 1.5;
+            make(1.0 - 0.15 * env, Vec2::new(ang.cos() - 1.0, ang.sin()) * 110.0 * env)
+        }
+        3 => {
+            let beat = (el * 7.0).sin().max(0.0).powi(6);
+            make(1.0 + 0.07 * beat * (1.0 - t), Vec2::ZERO)
+        }
+        5 => {
+            // fly out to the right, come back in from the left
+            let w = full.width() + 40.0;
+            let x = if t < 0.5 { smooth(t / 0.5) * w } else { -w * (1.0 - smooth((t - 0.5) / 0.5)) };
+            make(1.0, Vec2::new(x, 0.0))
+        }
+        _ => TSTransform::IDENTITY,
+    }
+}
+
+/// Effects that paint over the page (only the rainbow wash).
 pub fn draw_prank_overlay(app: &mut App, ctx: &egui::Context) {
     let p = &app.prank;
-    if p.until <= app.frame_time {
+    if p.until <= app.frame_time || p.kind != 4 {
         return;
     }
     let el = (app.frame_time - p.started) as f32;
-    let screen = ctx.content_rect();
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("prank")));
-    match p.kind {
-        1 => {
-            // rainbow wash
-            let hue = (el * 0.6) % 1.0;
-            let c: Color32 = egui::ecolor::Hsva::new(hue, 0.9, 1.0, 0.18).into();
-            painter.rect_filled(screen, 0.0, c);
-        }
-        2 => {
-            // confetti
-            for i in 0..140 {
-                let fi = i as f32;
-                let x = screen.left() + ((fi * 97.3) % screen.width());
-                let y = screen.top() + ((fi * 13.7 + el * (120.0 + (i % 7) as f32 * 40.0)) % (screen.height() + 40.0)) - 20.0;
-                let c: Color32 = egui::ecolor::Hsva::new((fi * 0.137) % 1.0, 0.8, 1.0, 1.0).into();
-                let w = 4.0 + (i % 4) as f32 * 2.0;
-                painter.rect_filled(egui::Rect::from_center_size(egui::pos2(x + (el * 3.0 + fi).sin() * 12.0, y), Vec2::new(w, w * 0.6)), 1.0, c);
-            }
-        }
-        3 => {
-            // bouncing block
-            let w = screen.width() - 120.0;
-            let h = screen.height() - 120.0;
-            let x = (el * 260.0) % (2.0 * w);
-            let y = (el * 190.0) % (2.0 * h);
-            let x = if x > w { 2.0 * w - x } else { x };
-            let y = if y > h { 2.0 * h - y } else { y };
-            let r = egui::Rect::from_min_size(screen.min + Vec2::new(x, y), Vec2::splat(120.0));
-            let c: Color32 = egui::ecolor::Hsva::new((el * 0.3) % 1.0, 0.7, 0.9, 1.0).into();
-            painter.rect_filled(r, 14.0, c);
-            painter.text(r.center(), Align2::CENTER_CENTER, ph::CUBE, FontId::proportional(64.0), Color32::WHITE);
-        }
-        4 => {
-            // fake "deleting" progress
-            painter.rect_filled(screen, 0.0, Color32::from_black_alpha(160));
-            let box_r = egui::Rect::from_center_size(screen.center(), Vec2::new(420.0, 120.0));
-            painter.rect_filled(box_r, 8.0, Color32::from_rgb(30, 30, 34));
-            let prog = (el / 4.5).min(1.0);
-            let text = if prog < 1.0 { format!("正在删除 .minecraft …… {:.0}%", prog * 100.0) } else { "开玩笑的，什么都没删 :)".into() };
-            painter.text(box_r.center() - Vec2::new(0.0, 22.0), Align2::CENTER_CENTER, text, FontId::proportional(16.0), Color32::WHITE);
-            let bar = egui::Rect::from_min_size(box_r.left_center() + Vec2::new(30.0, 10.0), Vec2::new(360.0, 10.0));
-            painter.rect_filled(bar, 5.0, Color32::from_gray(70));
-            painter.rect_filled(egui::Rect::from_min_size(bar.min, Vec2::new(360.0 * prog, 10.0)), 5.0, Color32::from_rgb(0xe5, 0x39, 0x35));
-        }
-        5 => {
-            // creeper face
-            let s = 22.0 + (el * 8.0).sin().abs() * 4.0;
-            let o = screen.center() - Vec2::splat(s * 4.0);
-            painter.rect_filled(egui::Rect::from_min_size(o, Vec2::splat(s * 8.0)), 0.0, Color32::from_rgb(0x4c, 0xaf, 0x50));
-            for (x, y, w, h) in [(1.0, 1.0, 2.0, 2.0), (5.0, 1.0, 2.0, 2.0), (3.0, 3.0, 2.0, 3.0), (2.0, 4.0, 1.0, 3.0), (5.0, 4.0, 1.0, 3.0)] {
-                painter.rect_filled(egui::Rect::from_min_size(o + Vec2::new(x * s, (y + 1.0) * s), Vec2::new(w * s, h * s)), 0.0, Color32::from_rgb(0x10, 0x10, 0x10));
-            }
-            painter.text(egui::pos2(screen.center().x, o.y + s * 8.0 + 30.0), Align2::CENTER_CENTER, "嘶嘶嘶……", FontId::proportional(22.0), Color32::WHITE);
-        }
-        _ => {}
-    }
+    let t = el / (p.until - p.started) as f32;
+    let fade = (t * std::f32::consts::PI).sin();
+    let hue = (el * 0.5) % 1.0;
+    let c: Color32 = egui::ecolor::Hsva::new(hue, 0.9, 1.0, 0.22 * fade).into();
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("prank-wash")));
+    painter.rect_filled(ctx.content_rect(), 0.0, c);
 }
 
 pub fn show(app: &mut App, ui: &mut Ui) {
@@ -135,21 +154,51 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     app.more.tab = tab;
 }
 
+/// 今日人品: a stable 0–100 value per player per day (Beijing time).
+fn luck_today() -> (u32, &'static str) {
+    let day = (platform::now_ms() / 1000 + 8 * 3600) / 86400;
+    let who = core::accounts::selected().map(|a| a.name).unwrap_or_default();
+    let h = core::net::sha256_bytes(format!("{day}:{who}").as_bytes());
+    let v = (u64::from_str_radix(&h[..8], 16).unwrap_or(0) % 101) as u32;
+    let word = match v {
+        100 => "满分！今天做什么都能成",
+        90..=99 => "大吉，适合开新存档",
+        70..=89 => "吉，挖矿多半出钻石",
+        50..=69 => "平平无奇的一天",
+        30..=49 => "小凶，记得多存几次档",
+        10..=29 => "凶，下矿前先插好火把",
+        _ => "大凶，今天还是建房子吧",
+    };
+    (v, word)
+}
+
 fn toolbox(app: &mut App, ui: &mut Ui) {
     let t = app.theme.clone();
     super::scroll_page(ui, "toolbox", |ui| {
-        card(ui, &t, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space(6.0);
-                ui.label(RichText::new("千万别点").size(20.0).strong());
-                ui.label(weak(&t, format!("已经有人点了 {} 次", config::get().dont_click_count)));
-                ui.add_space(6.0);
-                let b = egui::Button::new(RichText::new(format!("{}  千万别点", ph::WARNING_OCTAGON)).size(18.0).color(Color32::WHITE)).fill(t.danger).min_size(Vec2::new(200.0, 52.0)).corner_radius(26);
-                if ui.add(b).clicked() {
+        section(ui, &t, "百宝箱", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(format!("{}  今日人品", ph::DICE_FIVE)).clicked() {
+                    app.more.luck = Some(luck_today());
+                }
+                if ui.button(format!("{}  清理游戏垃圾", ph::BROOM)).on_hover_text("删除临时文件和已解压的 natives，下次启动会自动重新解压").clicked() {
+                    let _ = std::fs::remove_dir_all(paths::tmp());
+                    for id in core::versions::installed() {
+                        let _ = std::fs::remove_dir_all(paths::natives(&id));
+                    }
+                    core::toast("已清理临时文件和 natives", ToastKind::Success);
+                }
+                let dont = egui::Button::new(RichText::new(format!("{}  千万别点", ph::WARNING)).color(t.danger));
+                if ui.add(dont).clicked() {
                     dont_click(app);
                 }
-                ui.add_space(6.0);
             });
+            if let Some((v, word)) = app.more.luck {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("今日人品：{v}")).strong().color(if v >= 70 { t.success } else if v >= 30 { t.text } else { t.danger }));
+                    ui.label(weak(&t, word));
+                });
+            }
         });
         section(ui, &t, "快捷文件夹", |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -180,20 +229,6 @@ fn toolbox(app: &mut App, ui: &mut Ui) {
                 });
             });
         }
-        section(ui, &t, "清理", |ui| {
-            ui.horizontal(|ui| {
-                if ui.button("清理临时文件").clicked() {
-                    let _ = std::fs::remove_dir_all(paths::tmp());
-                    core::toast("已清理临时文件", ToastKind::Success);
-                }
-                if ui.button("清理所有 natives").clicked() {
-                    for id in core::versions::installed() {
-                        let _ = std::fs::remove_dir_all(paths::natives(&id));
-                    }
-                    core::toast("已清理", ToastKind::Success);
-                }
-            });
-        });
     });
 }
 

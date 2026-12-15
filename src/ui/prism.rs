@@ -116,14 +116,20 @@ fn luminance(c: Color32) -> f32 {
 
 /* ---------------- themes ---------------- */
 
+#[derive(Clone)]
 pub struct ThemeEntry {
     pub id: String,
     pub name: String,
     pub tooltip: String,
 }
 
-/// All selectable themes: built-ins, then folders in `themes/`.
+/// Built-in + custom themes (the folder scan is cached).
 pub fn themes() -> Vec<ThemeEntry> {
+    super::cache::get("prism-themes", themes_uncached)
+}
+
+/// All selectable themes: built-ins, then folders in `themes/`.
+fn themes_uncached() -> Vec<ThemeEntry> {
     let mut v = vec![
         ThemeEntry { id: "system".into(), name: "系统".into(), tooltip: "跟随系统的浅色 / 深色外观".into() },
         ThemeEntry { id: "fusion".into(), name: "Fusion".into(), tooltip: "Qt Fusion 风格，跟随系统深浅色".into() },
@@ -252,9 +258,13 @@ fn is_image(p: &std::path::Path) -> bool {
     p.extension().map(|e| matches!(e.to_string_lossy().to_lowercase().as_str(), "png" | "jpg" | "jpeg")).unwrap_or(false)
 }
 
+pub fn catpacks() -> Vec<(String, String)> {
+    super::cache::get("prism-catpacks", catpacks_uncached)
+}
+
 /// Cat packs: (id, display name). Images directly in `catpacks/`, or folders
 /// containing `catpack.json` or images.
-pub fn catpacks() -> Vec<(String, String)> {
+fn catpacks_uncached() -> Vec<(String, String)> {
     let mut v = vec![];
     if let Ok(rd) = std::fs::read_dir(paths::catpacks()) {
         for e in rd.flatten() {
@@ -320,7 +330,12 @@ fn today() -> (u32, u32) {
     (m, d)
 }
 
+/// Drawn every frame on the Prism home view, so the lookup is cached.
 pub fn cat_image(id: &str) -> Option<PathBuf> {
+    super::cache::get(&format!("prism-cat:{id}"), || cat_image_uncached(id))
+}
+
+fn cat_image_uncached(id: &str) -> Option<PathBuf> {
     if id.is_empty() || id == "none" {
         return None;
     }

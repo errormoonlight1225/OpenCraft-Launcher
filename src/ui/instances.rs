@@ -123,7 +123,7 @@ fn import_mrpack(p: std::path::PathBuf) {
 }
 
 pub fn show_detail(app: &mut App, ui: &mut Ui, id: &str) {
-    let Some(inst) = instances::load(id) else {
+    let Some(inst) = super::cache::get(&format!("inst:{id}"), || instances::load(id)) else {
         ui.label("实例不存在");
         if ui.button("返回").clicked() {
             app.go(Page::Instances);
@@ -269,7 +269,7 @@ fn overview(app: &mut App, ui: &mut Ui, inst: &instances::Instance) {
 
 fn mods(app: &mut App, ui: &mut Ui, inst: &instances::Instance) {
     let t = app.theme.clone();
-    let list = instances::list_mods(inst);
+    let list = super::cache::get(&format!("mods:{}", inst.id), || instances::list_mods(inst));
     super::scroll_page(ui, ("inst-mods", &inst.id), |ui| {
         ui.horizontal(|ui| {
             if ui.button(format!("{}  打开 mods 文件夹", ph::FOLDER)).clicked() {
@@ -289,6 +289,7 @@ fn mods(app: &mut App, ui: &mut Ui, inst: &instances::Instance) {
             empty_state(ui, &t, ph::PUZZLE_PIECE, "没有模组");
             return;
         }
+        let mut delete: Option<String> = None;
         card(ui, &t, |ui| {
             for m in &list {
                 ui.horizontal(|ui| {
@@ -297,24 +298,35 @@ fn mods(app: &mut App, ui: &mut Ui, inst: &instances::Instance) {
                         if let Err(e) = instances::toggle_mod(inst, m) {
                             core::toast(e.0, ToastKind::Error);
                         }
+                        super::cache::invalidate();
                     }
                     let name = m.file.trim_end_matches(".disabled");
                     ui.label(if m.enabled { RichText::new(name) } else { RichText::new(name).strikethrough().color(t.weak) });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.small_button(ph::TRASH).on_hover_text("删除").clicked() {
-                            let _ = std::fs::remove_file(inst.mods_dir().join(&m.file));
+                            delete = Some(m.file.clone());
                         }
                         ui.label(weak(&t, human_bytes(m.size)));
                     });
                 });
             }
         });
+        if let Some(file) = delete {
+            let path = inst.mods_dir().join(&file);
+            let name = file.trim_end_matches(".disabled").to_string();
+            app.ask("删除模组", &format!("确定删除 {name} 吗？文件会被直接删除，无法撤销。\n只是暂时不用的话，取消勾选即可停用。"), move |_| {
+                match std::fs::remove_file(&path) {
+                    Ok(()) => core::toast(format!("已删除 {name}"), ToastKind::Success),
+                    Err(e) => core::toast(format!("删除失败：{e}"), ToastKind::Error),
+                }
+            });
+        }
     });
 }
 
 fn saves(app: &mut App, ui: &mut Ui, inst: &instances::Instance) {
     let t = app.theme.clone();
-    let list = instances::list_saves(inst);
+    let list = super::cache::get(&format!("saves:{}", inst.id), || instances::list_saves(inst));
     super::scroll_page(ui, ("inst-saves", &inst.id), |ui| {
         if ui.button(format!("{}  打开 saves 文件夹", ph::FOLDER)).clicked() {
             core::paths::open_path(&inst.game_dir().join("saves"));

@@ -22,7 +22,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             None => {}
         }
     }
-    let list = instances::list();
+    let list = super::cache::get("instances", instances::list);
     let st = &mut app.more.beta;
     if !list.iter().any(|i| i.id == st.inst) {
         st.inst = app.home.selected_instance().map(|i| i.id).or_else(|| list.first().map(|i| i.id.clone())).unwrap_or_default();
@@ -64,7 +64,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             });
             let Some(inst) = list.iter().find(|i| i.id == st.inst) else { return };
             ui.add_space(4.0);
-            match worlddl::installed(inst) {
+            match super::cache::get(&format!("wdl:{}", inst.id), || worlddl::installed(inst)) {
                 Some((ci, file, enabled)) => {
                     let c = &worlddl::CANDIDATES[ci];
                     ui.horizontal(|ui| {
@@ -79,6 +79,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                                         crate::core::toast(e.0, ToastKind::Error);
                                     }
                                 }
+                                super::cache::invalidate();
                             }
                             ui.hyperlink_to("模组页面", worlddl::modrinth_url(c.slug));
                         });
@@ -110,7 +111,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
         let Some(inst) = list.iter().find(|i| i.id == st.inst) else { return };
         section(ui, &t, "已保存的存档", |ui| {
-            let saves = worlddl::saves(inst);
+            let saves = super::cache::get(&format!("wdl-saves:{}", inst.id), || worlddl::saves(inst));
             if saves.is_empty() {
                 ui.label(weak(&t, "这个实例还没有存档。"));
             }

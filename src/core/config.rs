@@ -179,10 +179,35 @@ pub fn get() -> Config {
 }
 
 pub fn update(f: impl FnOnce(&mut Config)) {
-    let mut c = cell().write().unwrap();
-    f(&mut c);
-    super::paths::set_game(if c.game_dir.is_empty() { None } else { Some(c.game_dir.clone().into()) });
-    save(&c);
+    {
+        let mut c = cell().write().unwrap();
+        f(&mut c);
+        super::paths::set_game(if c.game_dir.is_empty() { None } else { Some(c.game_dir.clone().into()) });
+    }
+    // Writing is batched: a slider being dragged changes the config on every
+    // frame, and a synchronous file write per frame made the UI stutter.
+    DIRTY.store(true, std::sync::atomic::Ordering::SeqCst);
+    start_saver();
+}
+
+static DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn start_saver() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        std::thread::spawn(|| loop {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            flush();
+        });
+    });
+}
+
+/// Write pending changes now (called on exit; the saver thread calls it too).
+pub fn flush() {
+    if DIRTY.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        let c = cell().read().unwrap().clone();
+        save(&c);
+    }
 }
 
 fn save(c: &Config) {

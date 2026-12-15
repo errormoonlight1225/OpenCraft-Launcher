@@ -1,6 +1,7 @@
 //! The egui application: window chrome per layout, navigation, toasts, tasks.
 
 mod accounts;
+mod cache;
 mod beta;
 mod download;
 mod home;
@@ -71,12 +72,18 @@ struct Toast {
     born: f64,
 }
 
-/// "千万别点" effects.
+/// "千万别点" ending visual effects (confetti / creeper / fake-delete …).
 #[derive(Default)]
 pub struct Prank {
     pub kind: u32,
     pub until: f64,
     pub started: f64,
+}
+
+/// "千万别点" confirmation box: three buttons, all of them 「确定」.
+#[derive(Default)]
+pub struct PrankDialog {
+    pub open: bool,
 }
 
 pub struct App {
@@ -98,6 +105,9 @@ pub struct App {
     pub remote: remotepage::State,
     pub more: more::State,
     pub prank: Prank,
+    pub prank_dialog: PrankDialog,
+    cache_tasks: usize,
+    cache_page: Page,
     pub tip: usize,
     bg_tex: Option<(String, egui::TextureHandle)>,
     pub(crate) last_theme_key: String,
@@ -206,6 +216,9 @@ impl App {
             remote: Default::default(),
             more: Default::default(),
             prank: Prank::default(),
+            prank_dialog: PrankDialog::default(),
+            cache_tasks: 0,
+            cache_page: Page::Home,
             tip,
             bg_tex: None,
             last_theme_key: String::new(),
@@ -320,12 +333,25 @@ impl eframe::App for App {
         [0.0, 0.0, 0.0, 0.0]
     }
 
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        config::flush();
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let perf_t0 = std::time::Instant::now();
         let ctx = ui.ctx().clone();
         self.frame_time = ctx.input(|i| i.time);
         self.refresh_theme(&ctx);
         for (text, kind) in core::take_toasts() {
             self.toasts.push(Toast { text, kind, born: self.frame_time });
+            cache::invalidate();
+        }
+        // Anything that may have changed files on disk drops the UI cache.
+        let running = tasks::running();
+        if running != self.cache_tasks || self.page != self.cache_page {
+            cache::invalidate();
+            self.cache_tasks = running;
+            self.cache_page = self.page.clone();
         }
         // Keep animating while something is running.
         if tasks::running() > 0 || launch::processes().iter().any(|p| p.running()) || self.prank.until > self.frame_time {
@@ -336,15 +362,11 @@ impl eframe::App for App {
         let mut root = ui.new_child(egui::UiBuilder::new().max_rect(full));
         self.paint_background(&mut root, full);
 
-        // Prank: shake / tilt the whole UI.
-        let shake = if self.prank.until > self.frame_time && self.prank.kind == 0 {
-            let k = (self.frame_time * 60.0) as i32;
-            Vec2::new(((k * 7919) % 13 - 6) as f32, ((k * 104729) % 9 - 4) as f32)
-        } else {
-            Vec2::ZERO
-        };
-        let inner = full.translate(shake);
-        let mut ui2 = root.new_child(egui::UiBuilder::new().max_rect(inner));
+        // 「千万别点」: transform the page itself (input follows the transform).
+        // Set every frame, so it always returns to identity when the prank ends.
+        let page_tf = more::prank_transform(&self.prank, self.frame_time, full);
+        let mut ui2 = root.new_child(egui::UiBuilder::new().max_rect(full).layer_id(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("page"))));
+        ctx.set_transform_layer(ui2.layer_id(), page_tf);
         match self.theme.layout {
             Layout::Pcl => self.layout_pcl(&mut ui2),
             Layout::Hmcl => self.layout_hmcl(&mut ui2),
@@ -355,10 +377,32 @@ impl eframe::App for App {
         self.draw_toasts(&ctx);
         self.draw_confirm(&ctx);
         self.draw_remote_prompt(&ctx);
+        self.draw_prank_dialog(&ctx);
         more::draw_prank_overlay(self, &ctx);
         if !config::get().native_titlebar {
             resize_edges(&ctx, full);
         }
+        perf_log(perf_t0.elapsed(), &format!("{:?}", self.page));
+    }
+}
+
+/// `OCL_PERF=1`: print the average / worst time of `ui()` every 2 seconds.
+fn perf_log(d: std::time::Duration, page: &str) {
+    use std::sync::Mutex;
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("OCL_PERF").is_some()) {
+        return;
+    }
+    static ACC: Mutex<(u32, f64, f64, Option<std::time::Instant>)> = Mutex::new((0, 0.0, 0.0, None));
+    let mut a = ACC.lock().unwrap();
+    let ms = d.as_secs_f64() * 1000.0;
+    a.0 += 1;
+    a.1 += ms;
+    a.2 = a.2.max(ms);
+    let start = *a.3.get_or_insert_with(std::time::Instant::now);
+    if start.elapsed().as_secs_f64() >= 2.0 {
+        eprintln!("[perf] {page}: {} frames, avg {:.2} ms, worst {:.2} ms", a.0, a.1 / a.0 as f64, a.2);
+        *a = (0, 0.0, 0.0, Some(std::time::Instant::now()));
     }
 }
 
@@ -812,7 +856,7 @@ impl App {
         let sb = Rect::from_min_max(egui::pos2(full.left(), full.bottom() - 24.0), full.max);
         ui.painter().rect_filled(sb, 0.0, t.bg);
         ui.painter().hline(sb.x_range(), sb.top() + 0.5, Stroke::new(1.0, t.border));
-        let total_play: u64 = core::instances::list().iter().map(|i| i.settings.play_time).sum();
+        let total_play: u64 = self.home.list.iter().map(|i| i.settings.play_time).sum();
         let status = match self.home.selected_instance() {
             Some(i) => format!("Minecraft {}  ·  上次游玩 {}", i.mc_version, human_ago(i.settings.last_played)),
             None => "没有实例".into(),
@@ -993,6 +1037,43 @@ impl App {
         });
         if let Some(ok) = result {
             crate::remote::decide(ok);
+        }
+    }
+
+    /// 「千万别点」: a box whose three buttons all say 「确定」. Closing it any
+    /// other way (Esc / clicking outside) counts as backing out.
+    fn draw_prank_dialog(&mut self, ctx: &egui::Context) {
+        if !self.prank_dialog.open {
+            return;
+        }
+        let t = self.theme.clone();
+        let mut confirmed = false;
+        let n = config::get().dont_click_count;
+        let modal = egui::Modal::new(egui::Id::unique("dont-click")).show(ctx, |ui| {
+            ui.set_width(360.0);
+            ui.label(RichText::new("千万别点").size(18.0).strong());
+            ui.add_space(8.0);
+            ui.label("你确定要继续吗？\n后果自负，启动器概不负责。");
+            if n > 0 {
+                ui.add_space(4.0);
+                ui.label(weak(&t, format!("你已经点过 {n} 次了。")));
+            }
+            ui.add_space(14.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                for i in 0..3 {
+                    let b = egui::Button::new(RichText::new("确定").color(if i == 0 { Color32::WHITE } else { t.text })).min_size(Vec2::new(76.0, 30.0));
+                    let b = if i == 0 { b.fill(t.accent) } else { b };
+                    if ui.add(b).clicked() {
+                        confirmed = true;
+                    }
+                }
+            });
+        });
+        if confirmed {
+            self.prank_dialog.open = false;
+            more::dont_click_confirmed(self);
+        } else if modal.should_close() {
+            self.prank_dialog.open = false;
         }
     }
 

@@ -18,7 +18,24 @@ env:
   OCL_MS_CLIENT_ID: ${{ vars.OCL_MS_CLIENT_ID }}
 
 jobs:
+  # Refuse to build when the tag and the version in the source disagree
+  # (e.g. a dispatch that raced the push of the version bump).
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches source version
+        run: |
+          V=$(grep -A3 'macro_rules! ocl_version' src/main.rs | grep -oE '"[^"]+"' | tr -d '"')
+          T="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "source version: $V, tag: $T, commit: $GITHUB_SHA"
+          if [ "v$V" != "$T" ] && [[ "$T" != "v$V-"* ]]; then
+            echo "::error::Tag $T does not match the version in src/main.rs ($V) at $GITHUB_SHA"
+            exit 1
+          fi
+
   build:
+    needs: verify
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -118,6 +135,7 @@ jobs:
           path: dist/*
 
   macos:
+    needs: verify
     name: macos-universal
     runs-on: macos-latest
     steps:
@@ -205,6 +223,8 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          # Tag the commit that was actually built, not whatever main is now.
+          target_commitish: ${{ github.sha }}
           name: Open Craft Launcher ${{ github.event.inputs.tag || github.ref_name }}
           body_path: RELEASE_NOTES.md
           files: artifacts/*

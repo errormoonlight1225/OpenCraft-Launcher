@@ -8,7 +8,7 @@ use egui_phosphor::regular as ph;
 
 #[derive(Default)]
 pub struct State {
-    pub tab: usize,
+    pub sub: Sub,
     pub log_proc: Option<u64>,
     log_filter: String,
     log_levels: [bool; 4],
@@ -25,7 +25,7 @@ pub const TIPS: &[&str] = &[
     "在「实例 → 服务器同步」里填入服主提供的清单地址，进服前会自动同步模组。",
     "Lua 插件可以修改启动参数、添加页面、注册主题，甚至改写整个启动流程。",
     "插件源只是一个 index.json，你可以在 GitHub 上托管自己的插件源。",
-    "游戏崩溃后，「更多 → 日志」会自动分析常见的崩溃原因。",
+    "游戏崩溃后，「设置 → 查看日志」会自动分析常见的崩溃原因。",
     "铁傀儡的血量是 100 点，也就是 50 颗心。",
     "末影人怕水，雨天里它们会不停地传送。",
     "在下界里移动 1 格，相当于主世界的 8 格。",
@@ -140,33 +140,63 @@ pub fn draw_prank_overlay(app: &mut App, ctx: &egui::Context) {
     painter.rect_filled(ctx.content_rect(), 0.0, c);
 }
 
-/// First tab index of the 插件 group on the 更多 page.
-pub const PLUGIN_TABS: usize = 5;
+/// Sub-pages of the 更多 / 工具 page. Named instead of indexed so links
+/// from other pages stay right when the list differs per layout.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Sub {
+    /// 联机大厅 — only listed here in the PCL layout (PCL CE puts 联机 under 工具).
+    Lobby,
+    #[default]
+    Toolbox,
+    Tips,
+    Beta,
+    Store,
+    Installed,
+    Sources,
+}
+
+impl Sub {
+    pub fn is_plugin(self) -> bool {
+        matches!(self, Sub::Store | Sub::Installed | Sub::Sources)
+    }
+}
+
+/// (sub, icon, label) in display order, plus group headings (first index, title).
+/// PCL mirrors PCL CE's 工具 page: 【联机】大厅 /【奇妙小工具】百宝箱.
+fn layout(pcl: bool) -> (Vec<(Sub, &'static str, &'static str)>, Vec<(usize, &'static str)>) {
+    let mut v = Vec::new();
+    let mut groups = Vec::new();
+    if pcl {
+        groups.push((0, "联机"));
+        v.push((Sub::Lobby, ph::LINK, "大厅"));
+    }
+    groups.push((v.len(), if pcl { "奇妙小工具" } else { "工具" }));
+    v.push((Sub::Toolbox, ph::TOOLBOX, "百宝箱"));
+    v.push((Sub::Tips, ph::LIGHTBULB, "你知道吗"));
+    v.push((Sub::Beta, ph::FLASK, "Beta"));
+    groups.push((v.len(), "插件"));
+    v.push((Sub::Store, ph::STOREFRONT, "插件商店"));
+    v.push((Sub::Installed, ph::PUZZLE_PIECE, "已安装插件"));
+    v.push((Sub::Sources, ph::BROADCAST, "插件源"));
+    (v, groups)
+}
 
 pub fn show(app: &mut App, ui: &mut Ui) {
-    let tabs = [
-        (ph::TOOLBOX, "百宝箱"),
-        (ph::LIGHTBULB, "你知道吗"),
-        (ph::TERMINAL_WINDOW, "日志"),
-        (ph::INFO, "系统信息"),
-        (ph::FLASK, "Beta"),
-        (ph::STOREFRONT, "插件商店"),
-        (ph::PUZZLE_PIECE, "已安装插件"),
-        (ph::BROADCAST, "插件源"),
-    ];
-    let mut tab = app.more.tab.min(tabs.len() - 1);
+    let pcl = app.theme.layout == super::theme::Layout::Pcl;
+    let (subs, groups) = layout(pcl);
+    let tabs: Vec<(&str, &str)> = subs.iter().map(|(_, i, l)| (*i, *l)).collect();
+    let mut tab = subs.iter().position(|(s, _, _)| *s == app.more.sub).unwrap_or_else(|| subs.iter().position(|(s, _, _)| *s == Sub::Toolbox).unwrap());
     let th = app.theme.clone();
-    super::tabbed_groups(&th, ui, "more", &tabs, &[(0, "工具"), (PLUGIN_TABS, "插件")], &mut tab, |ui, i| match i {
-        0 => toolbox(app, ui),
-        1 => tips(app, ui),
-        2 => logs(app, ui),
-        3 => sysinfo(app, ui),
-        4 => super::beta::show(app, ui),
-        5 => super::plugins::store(app, ui),
-        6 => super::plugins::installed(app, ui),
-        _ => super::plugins::source_list(app, ui),
+    super::tabbed_groups(&th, ui, "more", &tabs, &groups, &mut tab, |ui, i| match subs[i].0 {
+        Sub::Lobby => super::netpage::show(app, ui),
+        Sub::Toolbox => toolbox(app, ui),
+        Sub::Tips => tips(app, ui),
+        Sub::Beta => super::beta::show(app, ui),
+        Sub::Store => super::plugins::store(app, ui),
+        Sub::Installed => super::plugins::installed(app, ui),
+        Sub::Sources => super::plugins::source_list(app, ui),
     });
-    app.more.tab = tab;
+    app.more.sub = subs[tab].0;
 }
 
 /// 今日人品: a stable 0–100 value per player per day (Beijing time).
@@ -271,7 +301,7 @@ fn tips(app: &mut App, ui: &mut Ui) {
     });
 }
 
-fn logs(app: &mut App, ui: &mut Ui) {
+pub(super) fn logs(app: &mut App, ui: &mut Ui) {
     let t = app.theme.clone();
     let st = &mut app.more;
     if !st.levels_init {
@@ -351,7 +381,7 @@ fn logs(app: &mut App, ui: &mut Ui) {
     });
 }
 
-fn sysinfo(app: &mut App, ui: &mut Ui) {
+pub(super) fn sysinfo(app: &mut App, ui: &mut Ui) {
     let t = app.theme.clone();
     super::scroll_page(ui, "sysinfo", |ui| {
         section(ui, &t, "系统", |ui| {

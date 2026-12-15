@@ -122,9 +122,7 @@ fn running_card(app: &mut App, ui: &mut Ui) {
                         p.kill();
                     }
                     if ui.button("日志").clicked() {
-                        app.more.log_proc = Some(p.id);
-                        app.more.tab = 2;
-                        app.go(Page::More);
+                        app.open_logs(Some(p.id));
                     }
                 });
             });
@@ -388,7 +386,6 @@ fn quick_links(app: &mut App, ui: &mut Ui) {
                 if ui.add(egui::Button::new(format!("{icon}  {label}")).min_size(Vec2::new(120.0, 34.0))).clicked() {
                     match page {
                         Page::Download => app.download.tab = tab,
-                        Page::More => app.more.tab = 0,
                         _ => {}
                     }
                     app.go(page);
@@ -680,8 +677,7 @@ fn prism(app: &mut App, ui: &mut Ui) {
         app.go(Page::Instance(i.id.clone()));
     }
     if tool(&mut b, ph::TERMINAL_WINDOW, Color32::from_rgb(0x5d, 0x6d, 0x7e), "日志", true, false).0 {
-        app.more.tab = 2;
-        app.go(Page::More);
+        app.open_logs(None);
     }
     if tool(&mut b, ph::TRASH, t.danger, "删除", running.is_none(), false).0 {
         let id = i.id.clone();

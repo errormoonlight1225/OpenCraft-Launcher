@@ -22,17 +22,33 @@ impl State {
     }
 }
 
+pub const TAB_ABOUT: usize = 5;
+pub const TAB_SYSINFO: usize = 6;
+pub const TAB_LOGS: usize = 7;
+
 pub fn show(app: &mut App, ui: &mut Ui) {
-    let tabs = [(ph::GAME_CONTROLLER, "全局游戏设置"), (ph::SLIDERS_HORIZONTAL, "通用"), (ph::PALETTE, "个性化"), (ph::DOWNLOAD_SIMPLE, "下载"), (ph::BROADCAST, "远程服务"), (ph::INFO, "关于")];
-    let mut tab = app.settings.tab;
+    // Groups follow PCL CE's 设置 page: 游戏 / 启动器 / 关于 (软件信息, 查看日志 …).
+    let tabs = [
+        (ph::GAME_CONTROLLER, "全局游戏设置"),
+        (ph::SLIDERS_HORIZONTAL, "通用"),
+        (ph::PALETTE, "个性化"),
+        (ph::DOWNLOAD_SIMPLE, "下载"),
+        (ph::BROADCAST, "远程服务"),
+        (ph::INFO, "软件信息"),
+        (ph::CPU, "系统信息"),
+        (ph::TERMINAL_WINDOW, "查看日志"),
+    ];
+    let mut tab = app.settings.tab.min(tabs.len() - 1);
     let th = app.theme.clone();
-    super::tabbed_groups(&th, ui, "settings", &tabs, &[(0, "游戏"), (1, "启动器"), (5, "帮助")], &mut tab, |ui, i| match i {
+    super::tabbed_groups(&th, ui, "settings", &tabs, &[(0, "游戏"), (1, "启动器"), (TAB_ABOUT, "关于")], &mut tab, |ui, i| match i {
         0 => game(app, ui),
         1 => launcher(app, ui),
         2 => appearance(app, ui),
         3 => download(app, ui),
         4 => super::remotepage::show(app, ui),
-        _ => about(app, ui),
+        TAB_ABOUT => about(app, ui),
+        TAB_SYSINFO => super::more::sysinfo(app, ui),
+        _ => super::more::logs(app, ui),
     });
     app.settings.tab = tab;
 }

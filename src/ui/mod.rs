@@ -229,6 +229,24 @@ impl App {
     }
 
     pub fn go(&mut self, p: Page) {
+        // PCL (like PCL CE) has no separate 联机 / 插件 pages: both live on 工具.
+        let p = if self.theme.layout == Layout::Pcl {
+            match p {
+                Page::Network => {
+                    self.more.sub = more::Sub::Lobby;
+                    Page::More
+                }
+                Page::Plugins => {
+                    if !self.more.sub.is_plugin() {
+                        self.more.sub = more::Sub::Store;
+                    }
+                    Page::More
+                }
+                p => p,
+            }
+        } else {
+            p
+        };
         if p != self.page {
             if p == Page::Home {
                 self.history.clear();
@@ -237,6 +255,26 @@ impl App {
             }
             self.page = p;
         }
+    }
+
+    /// Open a sub-page of 更多 / 工具 (the 大厅 outside PCL is its own page).
+    pub fn open_more(&mut self, s: more::Sub) {
+        if s == more::Sub::Lobby {
+            // go() turns this into 工具 → 大厅 in the PCL layout.
+            self.go(Page::Network);
+        } else {
+            self.more.sub = s;
+            self.go(Page::More);
+        }
+    }
+
+    /// 设置 → 查看日志, optionally for one game process.
+    pub fn open_logs(&mut self, proc: Option<u64>) {
+        if proc.is_some() {
+            self.more.log_proc = proc;
+        }
+        self.settings.tab = settings::TAB_LOGS;
+        self.go(Page::Settings);
     }
 
     pub fn back(&mut self) {
@@ -594,13 +632,14 @@ impl App {
         let tw = 18.0 + 112.0;
         p.text(egui::pos2(bar.left() + tw, bar.center().y + 2.0), Align2::LEFT_CENTER, concat!("v", ocl_version!()), FontId::proportional(11.0), t.title_fg.gamma_multiply(0.75));
         // tabs centred
-        let tabs = [(Page::Home, ph::PLAY, "启动"), (Page::Download, ph::DOWNLOAD_SIMPLE, "下载"), (Page::Network, ph::LINK, "联机"), (Page::Settings, ph::GEAR_SIX, "设置"), (Page::More, ph::SQUARES_FOUR, "更多")];
+        // Same four tabs as PCL CE: 启动 / 下载 / 设置 / 工具 (联机 and 插件 live under 工具).
+        let tabs = [(Page::Home, ph::PLAY, "启动"), (Page::Download, ph::DOWNLOAD_SIMPLE, "下载"), (Page::Settings, ph::GEAR_SIX, "设置"), (Page::More, ph::WRENCH, "工具")];
         let tab_w = 98.0;
         let total = tab_w * tabs.len() as f32;
         let mut x = bar.center().x - total / 2.0;
         let active_top = match &self.page {
             Page::Home | Page::Instances | Page::Instance(_) | Page::Accounts => Page::Home,
-            Page::Plugins | Page::Plugin(..) => Page::More,
+            Page::Plugins | Page::Plugin(..) | Page::Network => Page::More,
             p => p.clone(),
         };
         // Sub-pages (PCL style): the tab row turns into 「← 页面标题」.
@@ -838,15 +877,21 @@ impl App {
         let hr = tool(&mut tbu, ph::QUESTION, Color32::from_rgb(0x34, 0x98, 0xdb), "帮助", pg == Page::More, true);
         let mut help_go = None;
         egui::Popup::menu(&hr).show(|ui| {
-            for (i, (icon, label)) in [(ph::TOOLBOX, "百宝箱"), (ph::LIGHTBULB, "你知道吗"), (ph::TERMINAL_WINDOW, "日志"), (ph::INFO, "关于 / 系统信息")].into_iter().enumerate() {
+            for (i, (icon, label)) in [(ph::TOOLBOX, "百宝箱"), (ph::LIGHTBULB, "你知道吗"), (ph::TERMINAL_WINDOW, "查看日志"), (ph::INFO, "关于 / 系统信息")].into_iter().enumerate() {
                 if ui.button(format!("{icon}  {label}")).clicked() {
                     help_go = Some(i);
                 }
             }
         });
-        if let Some(i) = help_go {
-            self.more.tab = i;
-            self.go(Page::More);
+        match help_go {
+            Some(0) => self.open_more(more::Sub::Toolbox),
+            Some(1) => self.open_more(more::Sub::Tips),
+            Some(2) => self.open_logs(None),
+            Some(_) => {
+                self.settings.tab = settings::TAB_ABOUT;
+                self.go(Page::Settings);
+            }
+            None => {}
         }
         tbu.add(egui::Separator::default().vertical().spacing(10.0));
         let cat_on = !pcfg.cat_hidden && pcfg.cat != "none";

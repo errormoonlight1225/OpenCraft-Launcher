@@ -51,6 +51,8 @@ pub struct Config {
     pub background: String,
     pub dont_click_count: u32,
     pub version_isolation: bool,
+    /// How many times the game was started (百宝箱 → 查看启动计数).
+    pub launch_count: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -159,6 +161,7 @@ impl Default for Config {
             tips: true,
             background: String::new(),
             dont_click_count: 0,
+            launch_count: 0,
             version_isolation: true,
         }
     }

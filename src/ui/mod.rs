@@ -2,6 +2,7 @@
 
 mod accounts;
 mod cache;
+mod toolbox;
 mod beta;
 mod download;
 mod home;
@@ -104,6 +105,9 @@ pub struct App {
     pub net: netpage::State,
     pub remote: remotepage::State,
     pub more: more::State,
+    pub toolbox: toolbox::State,
+    /// OK-only message box (title, text).
+    pub message: Option<(String, String)>,
     pub prank: Prank,
     pub prank_dialog: PrankDialog,
     cache_tasks: usize,
@@ -215,6 +219,8 @@ impl App {
             net: Default::default(),
             remote: Default::default(),
             more: Default::default(),
+            toolbox: Default::default(),
+            message: None,
             prank: Prank::default(),
             prank_dialog: PrankDialog::default(),
             cache_tasks: 0,
@@ -279,6 +285,11 @@ impl App {
 
     pub fn back(&mut self) {
         self.page = self.history.pop().unwrap_or(Page::Home);
+    }
+
+    /// Show a message box with a single 确定 button.
+    pub fn info(&mut self, title: &str, text: &str) {
+        self.message = Some((title.into(), text.into()));
     }
 
     pub fn ask(&mut self, title: &str, text: &str, f: impl FnOnce(&mut App) + Send + 'static) {
@@ -398,7 +409,7 @@ impl eframe::App for App {
 
         // Esc / mouse "back" button: leave a sub-page (unless a dialog or a
         // text field is using the key).
-        let no_modal = self.confirm.is_none() && !self.prank_dialog.open && self.page != Page::Home;
+        let no_modal = self.confirm.is_none() && self.message.is_none() && !self.prank_dialog.open && self.page != Page::Home;
         if no_modal && ctx.memory(|m| m.focused().is_none()) && ctx.input(|i| i.key_pressed(egui::Key::Escape) || i.pointer.button_pressed(egui::PointerButton::Extra1)) {
             self.back();
         }
@@ -421,6 +432,7 @@ impl eframe::App for App {
         self.draw_tasks(&ctx);
         self.draw_toasts(&ctx);
         self.draw_confirm(&ctx);
+        self.draw_message(&ctx);
         self.draw_remote_prompt(&ctx);
         self.draw_prank_dialog(&ctx);
         more::draw_prank_overlay(self, &ctx);
@@ -1148,6 +1160,27 @@ impl App {
             more::dont_click_confirmed(self);
         } else if modal.should_close() {
             self.prank_dialog.open = false;
+        }
+    }
+
+    fn draw_message(&mut self, ctx: &egui::Context) {
+        let Some((title, text)) = &self.message else { return };
+        let (title, text) = (title.clone(), text.clone());
+        let mut close = false;
+        let r = egui::Modal::new(egui::Id::unique("message")).show(ctx, |ui| {
+            ui.set_width(360.0);
+            ui.heading(&title);
+            ui.add_space(6.0);
+            ui.label(&text);
+            ui.add_space(10.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("确定").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    close = true;
+                }
+            });
+        });
+        if close || r.should_close() {
+            self.message = None;
         }
     }
 

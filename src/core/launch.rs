@@ -472,6 +472,7 @@ pub fn launch(id: &str, opts: Options, task: &Task) -> Result<Arc<GameProcess>> 
         cmd.creation_flags(0x08000000 | 0x00008000); // CREATE_NO_WINDOW | ABOVE_NORMAL_PRIORITY_CLASS
     }
     let mut child = cmd.spawn().map_err(|e| format!("无法启动 Java：{e}"))?;
+    super::config::update(|c| c.launch_count += 1);
     let pid = child.id();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();

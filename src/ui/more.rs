@@ -14,7 +14,6 @@ pub struct State {
     log_levels: [bool; 4],
     levels_init: bool,
     pub beta: super::beta::State,
-    luck: Option<(u32, &'static str)>,
 }
 
 pub const TIPS: &[&str] = &[
@@ -189,7 +188,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let th = app.theme.clone();
     super::tabbed_groups(&th, ui, "more", &tabs, &groups, &mut tab, |ui, i| match subs[i].0 {
         Sub::Lobby => super::netpage::show(app, ui),
-        Sub::Toolbox => toolbox(app, ui),
+        Sub::Toolbox => super::toolbox::show(app, ui),
         Sub::Tips => tips(app, ui),
         Sub::Beta => super::beta::show(app, ui),
         Sub::Store => super::plugins::store(app, ui),
@@ -197,84 +196,6 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         Sub::Sources => super::plugins::source_list(app, ui),
     });
     app.more.sub = subs[tab].0;
-}
-
-/// 今日人品: a stable 0–100 value per player per day (Beijing time).
-fn luck_today() -> (u32, &'static str) {
-    let day = (platform::now_ms() / 1000 + 8 * 3600) / 86400;
-    let who = core::accounts::selected().map(|a| a.name).unwrap_or_default();
-    let h = core::net::sha256_bytes(format!("{day}:{who}").as_bytes());
-    let v = (u64::from_str_radix(&h[..8], 16).unwrap_or(0) % 101) as u32;
-    let word = match v {
-        100 => "满分！今天做什么都能成",
-        90..=99 => "大吉，适合开新存档",
-        70..=89 => "吉，挖矿多半出钻石",
-        50..=69 => "平平无奇的一天",
-        30..=49 => "小凶，记得多存几次档",
-        10..=29 => "凶，下矿前先插好火把",
-        _ => "大凶，今天还是建房子吧",
-    };
-    (v, word)
-}
-
-fn toolbox(app: &mut App, ui: &mut Ui) {
-    let t = app.theme.clone();
-    super::scroll_page(ui, "toolbox", |ui| {
-        section(ui, &t, "百宝箱", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                if ui.button(format!("{}  今日人品", ph::DICE_FIVE)).clicked() {
-                    app.more.luck = Some(luck_today());
-                }
-                if ui.button(format!("{}  清理游戏垃圾", ph::BROOM)).on_hover_text("删除临时文件和已解压的 natives，下次启动会自动重新解压").clicked() {
-                    let _ = std::fs::remove_dir_all(paths::tmp());
-                    for id in core::versions::installed() {
-                        let _ = std::fs::remove_dir_all(paths::natives(&id));
-                    }
-                    core::toast("已清理临时文件和 natives", ToastKind::Success);
-                }
-                let dont = egui::Button::new(RichText::new(format!("{}  千万别点", ph::WARNING)).color(t.danger));
-                if ui.add(dont).clicked() {
-                    dont_click(app);
-                }
-            });
-            if let Some((v, word)) = app.more.luck {
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("今日人品：{v}")).strong().color(if v >= 70 { t.success } else if v >= 30 { t.text } else { t.danger }));
-                    ui.label(weak(&t, word));
-                });
-            }
-        });
-        section(ui, &t, "快捷文件夹", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (label, p) in [
-                    ("游戏目录", paths::game()),
-                    ("版本", paths::versions()),
-                    ("资源", paths::assets()),
-                    ("Java 运行时", paths::runtimes()),
-                    ("插件", paths::plugins()),
-                    ("启动器数据", paths::data()),
-                    ("日志", paths::logs()),
-                ] {
-                    if ui.button(format!("{}  {label}", ph::FOLDER)).clicked() {
-                        paths::open_path(&p);
-                    }
-                }
-            });
-        });
-        let actions = crate::plugins::actions();
-        if !actions.is_empty() {
-            section(ui, &t, "插件工具", |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for (pid, title, idx) in actions {
-                        if ui.button(format!("{}  {title}", ph::LIGHTNING)).on_hover_text(&pid).clicked() {
-                            crate::plugins::run_action(&pid, idx);
-                        }
-                    }
-                });
-            });
-        }
-    });
 }
 
 fn tips(app: &mut App, ui: &mut Ui) {

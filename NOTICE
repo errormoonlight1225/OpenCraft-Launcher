@@ -1,0 +1,16 @@
+Open Craft Launcher
+Copyright (c) Open Craft Launcher contributors. Licensed under the MIT License (see LICENSE).
+
+Parts of the user interface follow the structure, wording and behaviour of
+PCL Community Edition (https://github.com/PCL-Community/PCL2-CE),
+licensed under the Apache License, Version 2.0:
+
+  - the PCL layout's navigation (启动 / 下载 / 设置 / 工具, and the groups
+    on the 工具 and 设置 pages), from PCL.Launcher/Navigation/Catalog;
+  - the 百宝箱 page (清理游戏垃圾, 今日人品, 查看启动计数, 下载自定义文件,
+    下载正版玩家的皮肤, 瞅眼服务器, 皮肤头像生成器) and its texts, from
+    PCL.Launcher/Views/Pages/Tools/PageToolsTest and PCL.Localization.
+
+These were re-implemented in Rust/egui; no PCL CE source files or image
+assets are included. A copy of the Apache License 2.0 is available at
+https://www.apache.org/licenses/LICENSE-2.0

@@ -782,16 +782,32 @@ impl App {
             ui.label(RichText::new(inst.as_ref().map(|i| i.id.clone()).unwrap_or("没有实例".into())).strong());
             ui.label(weak(&t, inst.as_ref().map(|i| i.display_loader()).unwrap_or("前往下载安装".into())));
         });
-        if resp.clicked() {
-            self.go(Page::Instances);
+        // As in HMCL's RootPage: click opens the selected instance's settings
+        // (the list when there is none), the wheel switches instance.
+        if resp.hovered() {
+            // One step per wheel notch (raw events, not the smoothed delta).
+            let dy: f32 = ui.input(|i| i.raw.events.iter().map(|e| if let egui::Event::MouseWheel { delta, .. } = e { delta.y.signum() } else { 0.0 }).sum());
+            if dy != 0.0 && !self.home.list.is_empty() {
+                let cur = inst.as_ref().and_then(|i| self.home.list.iter().position(|x| x.id == i.id)).unwrap_or(0);
+                let n = self.home.list.len();
+                let next = if dy < 0.0 { (cur + 1) % n } else { (cur + n - 1) % n };
+                home::select_instance(&self.home.list[next].id.clone());
+            }
         }
-        for (pg, label) in [(Page::Instances, "版本列表"), (Page::Download, "下载")] {
+        let resp = resp.on_hover_text("滚动鼠标滚轮切换实例");
+        if resp.clicked() {
+            match &inst {
+                Some(i) => self.go(Page::Instance(i.id.clone())),
+                None => self.go(Page::Instances),
+            }
+        }
+        for (pg, label) in [(Page::Instances, "实例列表"), (Page::Download, "下载")] {
             if nav_item(ui, &t, pg.icon(), label, false, w, 40.0).clicked() {
                 self.go(pg);
             }
         }
         header(ui, "通用");
-        for (pg, label) in [(Page::Network, "多人联机"), (Page::Plugins, "插件"), (Page::Settings, "设置"), (Page::More, "更多")] {
+        for (pg, label) in [(Page::Settings, "设置"), (Page::Network, "多人联机"), (Page::Plugins, "插件"), (Page::More, "更多")] {
             if nav_item(ui, &t, pg.icon(), label, false, w, 40.0).clicked() {
                 self.go(pg);
             }

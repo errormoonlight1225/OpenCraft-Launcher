@@ -524,6 +524,7 @@ fn prism(app: &mut App, ui: &mut Ui) {
     let label_bg = if t.dark { mix(t.panel, Color32::BLACK, 0.45) } else { mix(t.panel, t.text, 0.07) };
     let mut v = ui.new_child(egui::UiBuilder::new().max_rect(view.shrink2(Vec2::new(6.0, 4.0))));
     let mut clicked: Option<(String, bool)> = None;
+    let mut ctx_act: Option<(String, PAct)> = None;
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(&mut v, |ui| {
         if groups.is_empty() {
             empty_state(ui, &t, ph::CUBE, "没有实例。点击工具栏的「添加实例」安装一个。");
@@ -575,9 +576,26 @@ fn prism(app: &mut App, ui: &mut Ui) {
                     ui.painter().galley(egui::pos2(lr.center().x, lr.top() + 3.0), gal, fg);
                     if resp.double_clicked() {
                         clicked = Some((i.id.clone(), true));
-                    } else if resp.clicked() {
+                    } else if resp.clicked() || resp.secondary_clicked() {
                         clicked = Some((i.id.clone(), false));
                     }
+                    // Right-click menu, like Prism's showInstanceContextMenu:
+                    // the instance name as a header, then the instance actions.
+                    let running = running_of(&i.id).is_some();
+                    resp.context_menu(|ui| {
+                        ui.set_min_width(170.0);
+                        ui.label(weak(&t, &i.id));
+                        ui.separator();
+                        for (a, icon, label, enabled) in PRISM_ACTIONS.iter().map(|(a, ic, l)| (*a, *ic, *l, a.enabled(running))) {
+                            if a == PAct::Delete {
+                                ui.separator();
+                            }
+                            if ui.add_enabled(enabled, egui::Button::new(format!("{icon}  {label}")).shortcut_text(a.shortcut())).clicked() {
+                                ctx_act = Some((i.id.clone(), a));
+                                ui.close();
+                            }
+                        }
+                    });
                     resp.on_hover_text(i.display_loader());
                 }
             });
@@ -589,6 +607,12 @@ fn prism(app: &mut App, ui: &mut Ui) {
         if launch {
             launch_instance(&id, None);
         }
+    }
+    if let Some((id, a)) = ctx_act {
+        if let Some(i) = app.home.list.iter().find(|x| x.id == id).cloned() {
+            prism_act(app, &i, a);
+        }
+        return;
     }
 
     // right action bar: big icon, name, then flat tool buttons
@@ -637,58 +661,62 @@ fn prism(app: &mut App, ui: &mut Ui) {
         ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, t.border));
         ui.add_space(3.0);
     };
+    let mut act = None;
+    // Prism's shortcuts (Ctrl+K kill, Ctrl+G group, Ctrl+I edit) plus Enter / Delete,
+    // only when no text field has focus and no dialog is open.
+    if app.confirm.is_none() && app.message.is_none() && ui.ctx().memory(|m| m.focused().is_none()) {
+        ui.input_mut(|inp| {
+            for a in PRISM_ACTIONS.iter().map(|x| x.0) {
+                if let Some(k) = a.key() {
+                    if a.enabled(running.is_some()) && inp.consume_shortcut(&k) {
+                        act = Some(a);
+                    }
+                }
+            }
+        });
+    }
     let green = Color32::from_rgb(0x27, 0xae, 0x60);
     let (go, menu) = tool(&mut b, ph::PLAY, green, "启动", running.is_none(), true);
     if go {
-        launch_instance(&i.id, None);
+        act = Some(PAct::Launch);
     }
     if let Some(m) = menu {
         app.home.prism_menu = Some(("launch".into(), m.rect));
     }
     if tool(&mut b, ph::X_SQUARE, t.danger, "终止", running.is_some(), false).0 {
-        if let Some(p) = &running {
-            p.kill();
-        }
+        act = Some(PAct::Kill);
     }
     sep(&mut b);
     if tool(&mut b, ph::NOTE_PENCIL, Color32::from_rgb(0x8e, 0x5c, 0x2e), "编辑", true, false).0 {
-        app.go(Page::Instance(i.id.clone()));
+        act = Some(PAct::Edit);
     }
     if tool(&mut b, ph::TAG, Color32::from_rgb(0x16, 0xa0, 0x85), "更改分组", true, false).0 {
-        app.instances.group_edit = Some((i.id.clone(), i.settings.group.clone()));
-        app.go(Page::Instance(i.id.clone()));
+        act = Some(PAct::Group);
     }
     if tool(&mut b, ph::FOLDER, Color32::from_rgb(0xc0, 0x8a, 0x3e), "文件夹", true, false).0 {
-        core::paths::open_path(&i.game_dir());
+        act = Some(PAct::Folder);
     }
     let (ex, menu) = tool(&mut b, ph::EXPORT, Color32::from_rgb(0x27, 0xae, 0x60), "导出", true, true);
     if ex {
-        export_script(&i.id);
+        act = Some(PAct::Export);
     }
     if let Some(m) = menu {
         app.home.prism_menu = Some(("export".into(), m.rect));
     }
     if tool(&mut b, ph::PUZZLE_PIECE, Color32::from_rgb(0x9b, 0x59, 0xb6), "模组", true, false).0 {
-        app.instances.tab = 1;
-        app.go(Page::Instance(i.id.clone()));
+        act = Some(PAct::Mods);
     }
     if tool(&mut b, ph::ARROWS_CLOCKWISE, Color32::from_rgb(0x29, 0x80, 0xb9), "服务器同步", true, false).0 {
-        app.instances.tab = 3;
-        app.go(Page::Instance(i.id.clone()));
+        act = Some(PAct::Sync);
     }
     if tool(&mut b, ph::TERMINAL_WINDOW, Color32::from_rgb(0x5d, 0x6d, 0x7e), "日志", true, false).0 {
-        app.open_logs(None);
+        act = Some(PAct::Logs);
     }
     if tool(&mut b, ph::TRASH, t.danger, "删除", running.is_none(), false).0 {
-        let id = i.id.clone();
-        app.ask("删除实例", &format!("确定删除 {id} 吗？此操作会删除该版本文件夹（包括隔离的存档与模组），无法撤销。"), move |app| {
-            match core::instances::delete(&id) {
-                Ok(()) => core::toast("已删除", core::ToastKind::Success),
-                Err(e) => core::toast(e.0, core::ToastKind::Error),
-            }
-            app.home.dirty = true;
-            app.home.prism_sel = None;
-        });
+        act = Some(PAct::Delete);
+    }
+    if let Some(a) = act {
+        prism_act(app, &i, a);
     }
     // drop-down menus of the split buttons
     if let Some((which, anchor)) = app.home.prism_menu.clone() {
@@ -725,6 +753,100 @@ fn prism(app: &mut App, ui: &mut Ui) {
         let clicked_elsewhere = ui.input(|x| x.pointer.any_click()) && !area.response.hovered() && !ui.rect_contains_pointer(anchor);
         if close || clicked_elsewhere || ui.input(|x| x.key_pressed(egui::Key::Escape)) {
             app.home.prism_menu = None;
+        }
+    }
+}
+
+/// Instance actions of the Prism layout (tool bar, right-click menu, shortcuts).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PAct {
+    Launch,
+    Kill,
+    Edit,
+    Group,
+    Folder,
+    Export,
+    Mods,
+    Sync,
+    Logs,
+    Delete,
+}
+
+const PRISM_ACTIONS: &[(PAct, &str, &str)] = &[
+    (PAct::Launch, ph::PLAY, "启动"),
+    (PAct::Kill, ph::X_SQUARE, "终止"),
+    (PAct::Edit, ph::NOTE_PENCIL, "编辑"),
+    (PAct::Group, ph::TAG, "更改分组"),
+    (PAct::Folder, ph::FOLDER, "文件夹"),
+    (PAct::Export, ph::EXPORT, "导出启动脚本"),
+    (PAct::Mods, ph::PUZZLE_PIECE, "模组"),
+    (PAct::Sync, ph::ARROWS_CLOCKWISE, "服务器同步"),
+    (PAct::Logs, ph::TERMINAL_WINDOW, "日志"),
+    (PAct::Delete, ph::TRASH, "删除"),
+];
+
+impl PAct {
+    fn enabled(self, running: bool) -> bool {
+        match self {
+            PAct::Launch | PAct::Delete => !running,
+            PAct::Kill => running,
+            _ => true,
+        }
+    }
+    fn key(self) -> Option<egui::KeyboardShortcut> {
+        use egui::{Key, KeyboardShortcut as K, Modifiers as M};
+        Some(match self {
+            PAct::Launch => K::new(M::NONE, Key::Enter),
+            PAct::Kill => K::new(M::COMMAND, Key::K),
+            PAct::Edit => K::new(M::COMMAND, Key::I),
+            PAct::Group => K::new(M::COMMAND, Key::G),
+            PAct::Delete => K::new(M::NONE, Key::Delete),
+            _ => return None,
+        })
+    }
+    fn shortcut(self) -> String {
+        match self {
+            PAct::Launch => "Enter".into(),
+            PAct::Delete => "Del".into(),
+            a => a.key().map(|k| format!("{}+{}", if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" }, k.logical_key.name())).unwrap_or_default(),
+        }
+    }
+}
+
+fn prism_act(app: &mut App, i: &Instance, a: PAct) {
+    match a {
+        PAct::Launch => launch_instance(&i.id, None),
+        PAct::Kill => {
+            if let Some(p) = running_of(&i.id) {
+                p.kill();
+            }
+        }
+        PAct::Edit => app.go(Page::Instance(i.id.clone())),
+        PAct::Group => {
+            app.instances.group_edit = Some((i.id.clone(), i.settings.group.clone()));
+            app.go(Page::Instance(i.id.clone()));
+        }
+        PAct::Folder => core::paths::open_path(&i.game_dir()),
+        PAct::Export => export_script(&i.id),
+        PAct::Mods => {
+            app.instances.tab = 1;
+            app.go(Page::Instance(i.id.clone()));
+        }
+        PAct::Sync => {
+            app.instances.tab = 3;
+            app.go(Page::Instance(i.id.clone()));
+        }
+        PAct::Logs => app.open_logs(running_of(&i.id).map(|p| p.id)),
+        PAct::Delete => {
+            let id = i.id.clone();
+            app.ask("删除实例", &format!("确定删除 {id} 吗？此操作会删除该版本文件夹（包括隔离的存档与模组），无法撤销。"), move |app| {
+                match core::instances::delete(&id) {
+                    Ok(()) => core::toast("已删除", core::ToastKind::Success),
+                    Err(e) => core::toast(e.0, core::ToastKind::Error),
+                }
+                app.home.dirty = true;
+                app.home.prism_sel = None;
+            });
         }
     }
 }

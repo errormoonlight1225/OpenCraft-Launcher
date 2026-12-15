@@ -80,7 +80,7 @@ fn get_button(app: &mut App, ui: &mut Ui, e: &sources::Entry) {
     }
 }
 
-fn store(app: &mut App, ui: &mut Ui) {
+pub(super) fn store(app: &mut App, ui: &mut Ui) {
     let t = app.theme.clone();
     let st = &mut app.plugins;
     st.store.poll();
@@ -246,7 +246,7 @@ fn detail(app: &mut App, ui: &mut Ui, e: &sources::Entry) {
     });
 }
 
-fn installed(app: &mut App, ui: &mut Ui) {
+pub(super) fn installed(app: &mut App, ui: &mut Ui) {
     let t = app.theme.clone();
     let list = host::list();
     super::scroll_page(ui, "plugins-installed", |ui| {
@@ -342,7 +342,7 @@ fn installed(app: &mut App, ui: &mut Ui) {
     });
 }
 
-fn source_list(app: &mut App, ui: &mut Ui) {
+pub(super) fn source_list(app: &mut App, ui: &mut Ui) {
     let t = app.theme.clone();
     let mut c = config::get();
     let before = c.plugin_sources.clone();

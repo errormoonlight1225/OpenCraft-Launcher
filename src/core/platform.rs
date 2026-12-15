@@ -39,7 +39,14 @@ pub fn os_display() -> String {
 }
 
 /// OS version string used for `os.version` rules (best effort).
+/// Looked up once: on macOS/Windows it spawns a process, and the UI asks
+/// for it every frame.
 pub fn os_version() -> String {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(os_version_uncached).clone()
+}
+
+fn os_version_uncached() -> String {
     #[cfg(target_os = "macos")]
     {
         if let Ok(o) = std::process::Command::new("sw_vers").arg("-productVersion").output() {
@@ -54,7 +61,8 @@ pub fn os_version() -> String {
     }
     #[cfg(target_os = "windows")]
     {
-        if let Ok(o) = std::process::Command::new("cmd").args(["/C", "ver"]).output() {
+        use std::os::windows::process::CommandExt;
+        if let Ok(o) = std::process::Command::new("cmd").args(["/C", "ver"]).creation_flags(0x08000000).output() {
             let s = String::from_utf8_lossy(&o.stdout).to_string();
             if let Some(c) = regex::Regex::new(r"(\d+\.\d+)").unwrap().captures(&s) {
                 return c[1].to_string();
@@ -190,8 +198,13 @@ pub fn compare_versions(a: &str, b: &str) -> Ordering {
     Ordering::Equal
 }
 
-/// Total physical memory in MiB.
+/// Total physical memory in MiB (looked up once).
 pub fn total_memory_mb() -> u64 {
+    static V: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *V.get_or_init(total_memory_uncached)
+}
+
+fn total_memory_uncached() -> u64 {
     #[cfg(target_os = "linux")]
     {
         if let Ok(s) = std::fs::read_to_string("/proc/meminfo") {
@@ -222,8 +235,22 @@ pub fn total_memory_mb() -> u64 {
     8192
 }
 
-/// Available physical memory in MiB (best effort).
+/// Available physical memory in MiB (best effort; refreshed at most every 2 s
+/// because the UI asks every frame).
 pub fn free_memory_mb() -> u64 {
+    static V: std::sync::Mutex<Option<(std::time::Instant, u64)>> = std::sync::Mutex::new(None);
+    let mut g = V.lock().unwrap_or_else(|e| e.into_inner());
+    match *g {
+        Some((t, v)) if t.elapsed() < std::time::Duration::from_secs(2) => v,
+        _ => {
+            let v = free_memory_uncached();
+            *g = Some((std::time::Instant::now(), v));
+            v
+        }
+    }
+}
+
+fn free_memory_uncached() -> u64 {
     #[cfg(target_os = "linux")]
     {
         if let Ok(s) = std::fs::read_to_string("/proc/meminfo") {

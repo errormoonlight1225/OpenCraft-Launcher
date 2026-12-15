@@ -1,7 +1,7 @@
 //! More: toolbox (千万别点), tips (你知道吗), game logs & crash analysis, Beta.
 
 use super::widgets::*;
-use super::{tabbed, App};
+use super::App;
 use crate::core::{self, config, launch, paths, platform, ToastKind};
 use egui::{Color32, RichText, Ui, Vec2};
 use egui_phosphor::regular as ph;
@@ -140,16 +140,31 @@ pub fn draw_prank_overlay(app: &mut App, ctx: &egui::Context) {
     painter.rect_filled(ctx.content_rect(), 0.0, c);
 }
 
+/// First tab index of the 插件 group on the 更多 page.
+pub const PLUGIN_TABS: usize = 5;
+
 pub fn show(app: &mut App, ui: &mut Ui) {
-    let tabs = [(ph::TOOLBOX, "百宝箱"), (ph::LIGHTBULB, "你知道吗"), (ph::TERMINAL_WINDOW, "日志"), (ph::INFO, "系统信息"), (ph::FLASK, "Beta")];
-    let mut tab = app.more.tab;
+    let tabs = [
+        (ph::TOOLBOX, "百宝箱"),
+        (ph::LIGHTBULB, "你知道吗"),
+        (ph::TERMINAL_WINDOW, "日志"),
+        (ph::INFO, "系统信息"),
+        (ph::FLASK, "Beta"),
+        (ph::STOREFRONT, "插件商店"),
+        (ph::PUZZLE_PIECE, "已安装插件"),
+        (ph::BROADCAST, "插件源"),
+    ];
+    let mut tab = app.more.tab.min(tabs.len() - 1);
     let th = app.theme.clone();
-    tabbed(&th, ui, "more", &tabs, &mut tab, |ui, i| match i {
+    super::tabbed_groups(&th, ui, "more", &tabs, &[(0, "工具"), (PLUGIN_TABS, "插件")], &mut tab, |ui, i| match i {
         0 => toolbox(app, ui),
         1 => tips(app, ui),
         2 => logs(app, ui),
         3 => sysinfo(app, ui),
-        _ => super::beta::show(app, ui),
+        4 => super::beta::show(app, ui),
+        5 => super::plugins::store(app, ui),
+        6 => super::plugins::installed(app, ui),
+        _ => super::plugins::source_list(app, ui),
     });
     app.more.tab = tab;
 }
@@ -340,20 +355,38 @@ fn sysinfo(app: &mut App, ui: &mut Ui) {
     let t = app.theme.clone();
     super::scroll_page(ui, "sysinfo", |ui| {
         section(ui, &t, "系统", |ui| {
-            for (k, v) in [
+            let rows = [
                 ("启动器版本", core::VERSION.to_string()),
                 ("系统", format!("{} {}", platform::os_display(), platform::os_version())),
                 ("CPU 线程", platform::cpu_count().to_string()),
                 ("内存", format!("{} MB（可用 {} MB）", platform::total_memory_mb(), platform::free_memory_mb())),
-                ("游戏目录", paths::game().display().to_string()),
-                ("数据目录", paths::data().display().to_string()),
                 ("插件", crate::plugins::list().len().to_string()),
-            ] {
-                ui.horizontal(|ui| {
-                    ui.add_sized([100.0, 18.0], egui::Label::new(weak(&t, k)));
-                    ui.label(v);
+            ];
+            for (k, v) in rows {
+                row(ui, &t, k, |ui| {
+                    ui.add(egui::Label::new(v).truncate());
+                });
+            }
+            // Paths can be very long: keep them on one line, cut with "…",
+            // full path on hover, click to open the folder.
+            for (k, p) in [("游戏目录", paths::game()), ("数据目录", paths::data())] {
+                row(ui, &t, k, |ui| {
+                    let r = ui.add(egui::Label::new(p.display().to_string()).truncate().sense(egui::Sense::click()));
+                    if r.on_hover_text(format!("{}\n点击打开", p.display())).clicked() {
+                        paths::open_path(&p);
+                    }
                 });
             }
         });
+    });
+}
+
+fn row(ui: &mut Ui, t: &super::theme::Theme, k: &str, value: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.add_sized([100.0, 18.0], egui::Label::new(weak(t, k)));
+        // Give the value exactly the space that is left so it never pushes
+        // the card wider than the page.
+        let w = ui.available_width();
+        ui.allocate_ui_with_layout(Vec2::new(w, 18.0), egui::Layout::left_to_right(egui::Align::Center), value);
     });
 }

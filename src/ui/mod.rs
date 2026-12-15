@@ -358,6 +358,13 @@ impl eframe::App for App {
             ctx.request_repaint_after(std::time::Duration::from_millis(if self.prank.until > self.frame_time { 16 } else { 250 }));
         }
 
+        // Esc / mouse "back" button: leave a sub-page (unless a dialog or a
+        // text field is using the key).
+        let no_modal = self.confirm.is_none() && !self.prank_dialog.open && self.page != Page::Home;
+        if no_modal && ctx.memory(|m| m.focused().is_none()) && ctx.input(|i| i.key_pressed(egui::Key::Escape) || i.pointer.button_pressed(egui::PointerButton::Extra1)) {
+            self.back();
+        }
+
         let full = ui.max_rect();
         let mut root = ui.new_child(egui::UiBuilder::new().max_rect(full));
         self.paint_background(&mut root, full);
@@ -596,7 +603,29 @@ impl App {
             Page::Plugins | Page::Plugin(..) => Page::More,
             p => p.clone(),
         };
+        // Sub-pages (PCL style): the tab row turns into 「← 页面标题」.
+        let sub = matches!(self.page, Page::Instances | Page::Instance(_) | Page::Accounts | Page::Plugins | Page::Plugin(..));
+        if sub {
+            let title = match &self.page {
+                Page::Instances => "版本选择".to_string(),
+                Page::Instance(id) => format!("版本设置 - {id}"),
+                p => p.title(),
+            };
+            let tw = ui.painter().layout_no_wrap(title.clone(), FontId::proportional(15.0), t.title_fg).size().x;
+            let r = Rect::from_center_size(bar.center(), Vec2::new(tw + 58.0, 34.0));
+            let resp = ui.interact(r, ui.scope_id().with("pcl-back"), Sense::click());
+            let p = ui.painter();
+            p.rect_filled(r, 17.0, if resp.hovered() { Color32::from_white_alpha(38) } else { Color32::from_white_alpha(18) });
+            p.text(r.left_center() + Vec2::new(20.0, 0.0), Align2::CENTER_CENTER, ph::ARROW_LEFT, FontId::proportional(17.0), t.title_fg);
+            p.text(r.left_center() + Vec2::new(38.0, 0.0), Align2::LEFT_CENTER, title, FontId::proportional(15.0), t.title_fg);
+            if resp.on_hover_text("返回（Esc）").clicked() {
+                self.back();
+            }
+        }
         for (pg, icon, label) in tabs {
+            if sub {
+                break;
+            }
             let r = Rect::from_min_size(egui::pos2(x, bar.top() + 7.0), Vec2::new(tab_w - 8.0, 34.0));
             let resp = ui.interact(r, ui.scope_id().with(("pcltab", label)), Sense::click());
             let on = active_top == pg;

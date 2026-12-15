@@ -17,6 +17,9 @@ pub struct State {
     pub prism_sel: Option<String>,
     pub prism_menu: Option<(String, Rect)>,
     pub dirty: bool,
+    /// PCL pane: account kind pill picked while no account of that kind is selected.
+    pub kind_pick: Option<usize>,
+    pub offline_name: String,
 }
 
 impl State {
@@ -191,11 +194,11 @@ fn pcl(app: &mut App, ui: &mut Ui) {
     let inner = side.shrink2(Vec2::new(24.0, 0.0));
     // account kind pills (centred)
     let kinds = [(ph::SHIELD_CHECK, "正版"), (ph::LINK, "离线"), (ph::GLOBE_SIMPLE, "外置")];
-    let cur = match acc.as_ref().map(|a| a.kind.as_str()) {
+    let cur = app.home.kind_pick.unwrap_or(match acc.as_ref().map(|a| a.kind.as_str()) {
         Some("msa") => 0,
         Some("yggdrasil") => 2,
         _ => 1,
-    };
+    });
     let font = FontId::proportional(14.5);
     let widths: Vec<f32> = kinds.iter().map(|(_, l)| ui.painter().layout_no_wrap(l.to_string(), font.clone(), t.text).size().x + 50.0).collect();
     let total: f32 = widths.iter().sum::<f32>() + 6.0 * (kinds.len() - 1) as f32;
@@ -223,13 +226,22 @@ fn pcl(app: &mut App, ui: &mut Ui) {
     if let Some(n) = picked.filter(|n| *n != cur) {
         let want = ["msa", "offline", "yggdrasil"][n];
         match accounts::list().into_iter().find(|a| a.kind == want) {
-            Some(a) => accounts::select(&a.id),
+            Some(a) => {
+                accounts::select(&a.id);
+                app.home.kind_pick = None;
+            }
+            // Offline needs nothing but a name: stay here and let them type it.
+            None if n == 1 => app.home.kind_pick = Some(1),
             None => {
                 app.accounts.add_kind = n;
                 app.accounts.adding = true;
                 app.go(Page::Accounts);
             }
         }
+    }
+    // The pill only overrides while the chosen kind has no account selected.
+    if app.home.kind_pick.is_some() && acc.as_ref().map(|a| a.kind == "offline").unwrap_or(false) {
+        app.home.kind_pick = None;
     }
     // avatar + name selector
     let mut s = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(egui::pos2(inner.left(), side.top() + 110.0), egui::pos2(inner.right(), side.top() + 280.0))));
@@ -241,29 +253,76 @@ fn pcl(app: &mut App, ui: &mut Ui) {
         }
     });
     let field = Rect::from_min_size(egui::pos2(inner.left(), side.top() + 238.0), Vec2::new(inner.width(), 34.0));
-    let fresp = ui.interact(field, ui.scope_id().with("pcl-name"), Sense::click());
-    let p = ui.painter();
-    p.rect_filled(field, 4.0, if t.dark { mix(t.side, Color32::BLACK, 0.2) } else { Color32::WHITE.gamma_multiply(0.85) });
-    p.rect_stroke(field, 4.0, Stroke::new(1.0, if fresp.hovered() { t.accent } else { mix(t.side, t.accent, 0.45) }), egui::StrokeKind::Inside);
-    let name = acc.as_ref().map(|a| a.name.clone()).unwrap_or("添加账户…".into());
-    p.text(field.left_center() + Vec2::new(10.0, 0.0), Align2::LEFT_CENTER, name, FontId::proportional(14.0), if acc.is_some() { t.text } else { t.weak });
-    p.text(field.right_center() - Vec2::new(14.0, 0.0), Align2::CENTER_CENTER, ph::CARET_DOWN, FontId::proportional(12.0), mix(t.weak, t.accent, 0.4));
-    let mut go_accounts = acc.is_none() && fresp.clicked();
-    if acc.is_some() {
-        let kind = acc.as_ref().map(|a| a.kind.clone()).unwrap_or_default();
-        egui::Popup::menu(&fresp).width(field.width()).show(|ui| {
-            for x in accounts::list().into_iter().filter(|x| x.kind == kind) {
-                let on = acc.as_ref().map(|a| a.id == x.id).unwrap_or(false);
-                if ui.selectable_label(on, &x.name).clicked() {
-                    accounts::select(&x.id);
+    let caret = Rect::from_min_max(egui::pos2(field.right() - 30.0, field.top()), field.max);
+    let fid = ui.scope_id().with("pcl-name");
+    let editing = cur == 1 && ui.memory(|m| m.has_focus(fid.with("edit")));
+    {
+        let p = ui.painter();
+        let hovered = ui.rect_contains_pointer(field);
+        p.rect_filled(field, 4.0, if t.dark { mix(t.side, Color32::BLACK, 0.2) } else { Color32::WHITE.gamma_multiply(0.85) });
+        p.rect_stroke(field, 4.0, Stroke::new(1.0, if hovered || editing { t.accent } else { mix(t.side, t.accent, 0.45) }), egui::StrokeKind::Inside);
+    }
+    let same_kind = ["msa", "offline", "yggdrasil"][cur];
+    let others: Vec<_> = accounts::list().into_iter().filter(|x| x.kind == same_kind).collect();
+    let mut go_accounts = false;
+    if cur == 1 {
+        // Offline (PCL style): the field *is* the player name. Type it, press
+        // Enter or click away, and that name is used.
+        let st = &mut app.home;
+        if !editing {
+            st.offline_name = acc.as_ref().filter(|a| a.kind == "offline").map(|a| a.name.clone()).unwrap_or_default();
+        }
+        let te = egui::TextEdit::singleline(&mut st.offline_name)
+            .id(fid.with("edit"))
+            .frame(egui::Frame::NONE)
+            .hint_text("输入玩家名")
+            .char_limit(16)
+            .font(FontId::proportional(14.0))
+            .align(Align2::LEFT_CENTER);
+        let r = ui.put(Rect::from_min_max(field.min + Vec2::new(10.0, 0.0), egui::pos2(caret.left(), field.bottom())), te);
+        if r.lost_focus() {
+            let name = st.offline_name.trim().to_string();
+            let current = acc.as_ref().filter(|a| a.kind == "offline").map(|a| a.name.clone());
+            if !name.is_empty() && Some(&name) != current.as_ref() {
+                match accounts::add_offline(&name) {
+                    Ok(a) => {
+                        accounts::select(&a.id);
+                        st.kind_pick = None;
+                    }
+                    Err(e) => core::toast(e.0, super::ToastKind::Error),
                 }
             }
-            ui.separator();
-            if ui.button(format!("{}  管理账户…", ph::USERS)).clicked() {
-                go_accounts = true;
-            }
-        });
+        }
+    } else {
+        let resp = ui.interact(Rect::from_min_max(field.min, egui::pos2(caret.left(), field.bottom())), fid, Sense::click());
+        let (text, color) = match acc.as_ref().filter(|a| a.kind == same_kind) {
+            Some(a) => (a.name.clone(), t.text),
+            None => ((if cur == 0 { "登录正版账户…" } else { "添加外置登录账户…" }).to_string(), t.weak),
+        };
+        ui.painter().text(field.left_center() + Vec2::new(10.0, 0.0), Align2::LEFT_CENTER, text, FontId::proportional(14.0), color);
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && others.is_empty() {
+            app.accounts.add_kind = cur;
+            app.accounts.adding = true;
+            go_accounts = true;
+        }
     }
+    // caret: switch between accounts of this kind, or manage them
+    let cresp = ui.interact(caret, fid.with("caret"), Sense::click());
+    ui.painter().text(caret.center(), Align2::CENTER_CENTER, ph::CARET_DOWN, FontId::proportional(12.0), if cresp.hovered() { t.accent } else { mix(t.weak, t.accent, 0.4) });
+    egui::Popup::menu(&cresp.on_hover_cursor(egui::CursorIcon::PointingHand)).width(field.width()).show(|ui| {
+        for x in &others {
+            let on = acc.as_ref().map(|a| a.id == x.id).unwrap_or(false);
+            if ui.selectable_label(on, &x.name).clicked() {
+                accounts::select(&x.id);
+            }
+        }
+        if !others.is_empty() {
+            ui.separator();
+        }
+        if ui.button(format!("{}  管理账户…", ph::USERS)).clicked() {
+            go_accounts = true;
+        }
+    });
     if go_accounts {
         app.go(Page::Accounts);
     }
@@ -286,14 +345,17 @@ fn pcl(app: &mut App, ui: &mut Ui) {
     let w = (bottom.width() - 12.0) / 2.0;
     for (k, label) in ["版本选择", "版本设置"].into_iter().enumerate() {
         let r = Rect::from_min_size(egui::pos2(bottom.left() + k as f32 * (w + 12.0), lr.bottom() + 12.0), Vec2::new(w, 44.0));
-        let resp = ui.interact(r, ui.scope_id().with(("pcl-ver", k)), Sense::click());
-        let col = if resp.hovered() { t.accent } else { mix(t.text, t.side, 0.25) };
+        // 版本设置 needs a version; without one it is shown disabled.
+        let enabled = k == 0 || inst.is_some();
+        let resp = ui.interact(r, ui.scope_id().with(("pcl-ver", k)), if enabled { Sense::click() } else { Sense::hover() });
+        let resp = if enabled { resp } else { resp.on_hover_text("还没有可用的版本，先去「下载」安装一个") };
+        let col = if resp.hovered() && enabled { t.accent } else { mix(t.text, t.side, if enabled { 0.25 } else { 0.7 }) };
         let p = ui.painter();
         if resp.is_pointer_button_down_on() {
             p.rect_filled(r, 4.0, t.accent.gamma_multiply(0.12));
         }
         p.rect_stroke(r, 4.0, Stroke::new(1.0, col), egui::StrokeKind::Inside);
-        p.text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(14.0), if resp.hovered() { t.accent } else { t.text });
+        p.text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(14.0), if !enabled { t.weak } else if resp.hovered() { t.accent } else { t.text });
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             match (&inst, k) {
                 (Some(i), 1) => app.go(Page::Instance(i.id.clone())),
@@ -322,7 +384,6 @@ fn quick_links(app: &mut App, ui: &mut Ui) {
                 (ph::PACKAGE, "整合包", Page::Download, 2),
                 (ph::STOREFRONT, "插件商店", Page::Plugins, 0),
                 (ph::GLOBE_HEMISPHERE_WEST, "联机大厅", Page::Network, 0),
-                (ph::WARNING_OCTAGON, "千万别点", Page::More, 0),
             ] {
                 if ui.add(egui::Button::new(format!("{icon}  {label}")).min_size(Vec2::new(120.0, 34.0))).clicked() {
                     match page {

@@ -3,6 +3,7 @@
 mod accounts;
 mod cache;
 mod toolbox;
+mod update;
 mod beta;
 mod download;
 mod home;
@@ -108,6 +109,9 @@ pub struct App {
     pub toolbox: toolbox::State,
     /// OK-only message box (title, text).
     pub message: Option<(String, String)>,
+    /// HMCL's 更新日志 dialog is open (opened from the top-right bubble).
+    pub update_dialog: bool,
+    started: bool,
     pub prank: Prank,
     pub prank_dialog: PrankDialog,
     cache_tasks: usize,
@@ -221,6 +225,8 @@ impl App {
             more: Default::default(),
             toolbox: Default::default(),
             message: None,
+            update_dialog: false,
+            started: false,
             prank: Prank::default(),
             prank_dialog: PrankDialog::default(),
             cache_tasks: 0,
@@ -384,6 +390,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         config::flush();
+        core::selfupdate::install_on_exit();
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -391,6 +398,15 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.frame_time = ctx.input(|i| i.time);
         self.refresh_theme(&ctx);
+        if !self.started {
+            self.started = true;
+            update::startup(self);
+        }
+        // 重启安装: the helper is waiting for this process to exit.
+        if core::selfupdate::exit_requested() {
+            config::flush();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         for (text, kind) in core::take_toasts() {
             self.toasts.push(Toast { text, kind, born: self.frame_time });
             cache::invalidate();
@@ -432,6 +448,7 @@ impl eframe::App for App {
         self.draw_tasks(&ctx);
         self.draw_toasts(&ctx);
         self.draw_confirm(&ctx);
+        update::overlay(self, &ctx);
         self.draw_message(&ctx);
         self.draw_remote_prompt(&ctx);
         self.draw_prank_dialog(&ctx);
@@ -905,7 +922,7 @@ impl App {
         let hr = tool(&mut tbu, ph::QUESTION, Color32::from_rgb(0x34, 0x98, 0xdb), "帮助", pg == Page::More, true);
         let mut help_go = None;
         egui::Popup::menu(&hr).show(|ui| {
-            for (i, (icon, label)) in [(ph::TOOLBOX, "百宝箱"), (ph::LIGHTBULB, "你知道吗"), (ph::TERMINAL_WINDOW, "查看日志"), (ph::INFO, "关于 / 系统信息")].into_iter().enumerate() {
+            for (i, (icon, label)) in [(ph::TOOLBOX, "百宝箱"), (ph::LIGHTBULB, "你知道吗"), (ph::TERMINAL_WINDOW, "查看日志"), (ph::ARROW_CIRCLE_UP, "检查更新"), (ph::INFO, "关于 / 系统信息")].into_iter().enumerate() {
                 if ui.button(format!("{icon}  {label}")).clicked() {
                     help_go = Some(i);
                 }
@@ -915,6 +932,7 @@ impl App {
             Some(0) => self.open_more(more::Sub::Toolbox),
             Some(1) => self.open_more(more::Sub::Tips),
             Some(2) => self.open_logs(None),
+            Some(3) => core::selfupdate::start_check(false, true),
             Some(_) => {
                 self.settings.tab = settings::TAB_ABOUT;
                 self.go(Page::Settings);

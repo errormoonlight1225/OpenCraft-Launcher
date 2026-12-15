@@ -392,17 +392,16 @@ fn self_update(args: &[String]) -> i32 {
                 None => println!("（没有适用于当前平台的安装包，请到发布页手动下载）"),
             }
             if !download {
-                println!("加 --self-update 可下载并校验安装包（不会自动运行）。");
+                println!("加 --self-update 可下载、校验并原地更新。");
                 return 0;
             }
-            match core::selfupdate::download(&rel, None) {
-                Ok(path) => {
-                    println!("已下载并校验：{}", path.display());
-                    println!("请手动安装 / 运行它来完成更新。");
+            match core::selfupdate::prepare(&rel, None).and_then(|p| core::selfupdate::apply(&p, false).map(|_| p)) {
+                Ok(p) => {
+                    println!("已下载并校验 {}，本命令退出后会替换 {}。", rel.version, p.target.display());
                     0
                 }
                 Err(e) => {
-                    eprintln!("下载失败：{e}");
+                    eprintln!("更新失败：{e}");
                     1
                 }
             }

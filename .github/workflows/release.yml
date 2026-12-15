@@ -137,7 +137,11 @@ jobs:
   macos:
     needs: verify
     name: macos-universal
-    runs-on: macos-latest
+    # Intel runner: the hosted arm64 macOS pool is often out of capacity (jobs
+    # sat queued until GitHub cancelled them). Xcode on Intel cross-builds the
+    # arm64 half, and lipo joins both into the same universal .app.
+    runs-on: macos-15-intel
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

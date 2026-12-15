@@ -51,10 +51,15 @@ fn main() {
         println!("{}", core::VERSION);
         return;
     }
+    let args: Vec<String> = std::env::args().collect();
+    // In-place update helper (the new build swapping itself in, then restarting).
+    if let Some(code) = core::selfupdate::apply_helper(&args) {
+        std::process::exit(code);
+    }
     init_logging();
+    core::selfupdate::after_restart(&args);
     core::net::init_tls();
     remote::init();
-    let args: Vec<String> = std::env::args().collect();
     if let Some(code) = cli::main(&args) {
         core::config::flush();
         std::process::exit(code);

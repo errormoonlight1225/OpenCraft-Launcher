@@ -1,13 +1,16 @@
-//! Client-initiated launcher self-update.
+//! Launcher self-update, done in place like PCL CE / HMCL: the new build is
+//! downloaded next to the running one, started with `--apply-update`, waits
+//! for the old process to exit, swaps itself in (keeping a backup to roll back
+//! to) and restarts the launcher.
 //!
-//! This only ever talks to the launcher's own official GitHub release feed and
-//! only downloads the asset that matches this platform, verified against the
-//! release's `SHA256SUMS.txt`. It is never driven by a game server, and it does
-//! not fetch or execute arbitrary code: the result is a verified installer/
-//! archive the user chooses to run. See `src/remote.rs` for why the remote
-//! service deliberately cannot push binaries or commands here.
+//! It only ever talks to the launcher's own official GitHub release feed and
+//! only installs the asset for this platform after checking it against the
+//! release's `SHA256SUMS.txt`. Updates are started by the user (or by the
+//! user's own 自动更新 setting); game servers cannot trigger them — see
+//! `src/remote.rs`, whose `launcher.check` only reports versions.
 
 use super::{net, paths, Result, Task, VERSION};
+use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 /// The one and only source of updates. Not configurable by servers or plugins.
@@ -89,9 +92,8 @@ fn wanted_asset() -> Option<&'static str> {
     } else if cfg!(target_os = "macos") {
         Some("OpenCraftLauncher-macos-universal.zip")
     } else if cfg!(target_os = "linux") {
-        // Prefer the format matching how we're installed: AppImage if we run as
-        // one, otherwise the .deb. Both are offered; this just picks the default.
-        let appimage = appimage_path().is_some();
+        // Installed from the .deb (in /usr) → .deb; AppImage or a loose binary → AppImage.
+        let appimage = !installed_by_deb();
         match (appimage, arch64, arm) {
             (true, true, _) => Some("OpenCraftLauncher-linux-x64.AppImage"),
             (true, _, true) => Some("OpenCraftLauncher-linux-arm64.AppImage"),
@@ -132,7 +134,14 @@ fn parse_sums(text: &str) -> Vec<(String, String)> {
 /// release exists. `include_prerelease` controls whether beta tags count.
 pub fn check(include_prerelease: bool) -> Result<Option<Release>> {
     // Latest stable first; fall back to the full list when betas are wanted.
-    let list = api(&format!("https://api.github.com/repos/{REPO}/releases?per_page=10"))?;
+    let mut feed = format!("https://api.github.com/repos/{REPO}/releases?per_page=10");
+    // Debug builds only: point at a local test feed (release builds ignore it).
+    if cfg!(debug_assertions) {
+        if let Ok(f) = std::env::var("OCL_TEST_UPDATE_FEED") {
+            feed = f;
+        }
+    }
+    let list = api(&feed)?;
     let arr = list.as_array().cloned().unwrap_or_default();
     let rel = arr.iter().find(|r| {
         !r["draft"].as_bool().unwrap_or(false) && (include_prerelease || !r["prerelease"].as_bool().unwrap_or(false))
@@ -178,30 +187,531 @@ pub fn check(include_prerelease: bool) -> Result<Option<Release>> {
     }))
 }
 
-/// Download the matching asset into `updates/` and verify its SHA-256.
-/// Returns the path to the verified file for the user to run/install.
-pub fn download(rel: &Release, task: Option<&Task>) -> Result<std::path::PathBuf> {
-    let asset = rel.asset.as_ref().ok_or("没有适用于当前平台的安装包")?;
-    let dir = paths::ensure(paths::data().join("updates"));
-    let dest = dir.join(&asset.name);
+fn installed_by_deb() -> bool {
+    cfg!(target_os = "linux") && appimage_path().is_none() && std::env::current_exe().map(|p| p.starts_with("/usr/")).unwrap_or(false)
+}
 
-    let mut d = net::Download::new(asset.url.clone(), dest.clone());
+fn dir_writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".ocl-write-test-{}", std::process::id()));
+    let ok = std::fs::write(&probe, b"").is_ok();
+    let _ = std::fs::remove_file(&probe);
+    ok
+}
+
+/// What an update replaces on this install.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kind {
+    /// Swap a file (Windows .exe, AppImage, loose binary) or a macOS .app folder.
+    Replace,
+    /// Installed from the .deb: hand the new .deb to the system package manager.
+    Deb,
+}
+
+#[derive(Clone, Debug)]
+pub struct Prepared {
+    pub kind: Kind,
+    pub version: String,
+    /// Verified new build: a file, a .app folder or a .deb.
+    pub source: PathBuf,
+    /// What gets replaced (the running exe / AppImage / .app).
+    pub target: PathBuf,
+}
+
+/// The file or .app folder this launcher runs from, if it can be replaced.
+fn replace_target() -> std::result::Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = exe.canonicalize().unwrap_or(exe);
+    let target = if let Some(a) = appimage_path() {
+        a
+    } else if cfg!(target_os = "macos") {
+        exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")).map(Path::to_path_buf).ok_or("不是从 .app 运行的，无法自动更新")?
+    } else {
+        exe
+    };
+    let dir = target.parent().ok_or("找不到启动器所在目录")?;
+    if !dir_writable(dir) {
+        return Err(format!("启动器所在目录没有写入权限（{}），请手动更新或换一个目录", dir.display()));
+    }
+    Ok(target)
+}
+
+/// Where the downloaded build is kept until it is swapped in.
+fn staging_name(target: &Path) -> PathBuf {
+    let name = target.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let dir = target.parent().unwrap_or(Path::new("."));
+    if cfg!(windows) {
+        let stem = name.strip_suffix(".exe").unwrap_or(&name);
+        dir.join(format!("{stem}.update.exe"))
+    } else if let Some(stem) = name.strip_suffix(".AppImage") {
+        dir.join(format!("{stem}.update.AppImage"))
+    } else {
+        dir.join(format!("{name}.update"))
+    }
+}
+
+fn backup_name(target: &Path) -> PathBuf {
+    let mut s = target.as_os_str().to_owned();
+    s.push(".old");
+    PathBuf::from(s)
+}
+
+/// Download (multi-threaded), verify and stage the update next to the
+/// launcher. Nothing is replaced yet.
+pub fn prepare(rel: &Release, task: Option<&Task>) -> Result<Prepared> {
+    let asset = rel.asset.as_ref().ok_or("没有适用于当前平台的安装包")?;
+    let want = asset.sha256.clone().ok_or("官方发布缺少 SHA256SUMS.txt，出于安全不会安装")?;
+    let deb = installed_by_deb();
+    let target = if deb { std::env::current_exe()? } else { replace_target()? };
+    let dl = if deb {
+        paths::ensure(paths::data().join("updates")).join(&asset.name)
+    } else if cfg!(target_os = "macos") {
+        paths::ensure(target.parent().unwrap().join(".ocl-update")).join(&asset.name)
+    } else {
+        staging_name(&target)
+    };
+    let _ = std::fs::remove_file(&dl);
+    let mut d = net::Download::new(asset.url.clone(), dl.clone());
     if asset.size > 0 {
         d.size = Some(asset.size);
     }
     net::download(&d, task)?;
-
-    if let Some(want) = asset.sha256.as_ref() {
-        let bytes = std::fs::read(&dest)?;
-        let got = net::sha256_bytes(&bytes);
-        if !got.eq_ignore_ascii_case(want) {
-            let _ = std::fs::remove_file(&dest);
-            return Err(format!("校验失败：{} 与官方发布的哈希不符", asset.name).into());
-        }
-    } else {
-        return Err("官方发布缺少 SHA256SUMS.txt，出于安全未安装".into());
+    if let Some(t) = task {
+        t.stage("校验");
     }
-    Ok(dest)
+    let got = {
+        use sha2::Digest;
+        let mut h = sha2::Sha256::new();
+        let mut f = std::fs::File::open(&dl)?;
+        std::io::copy(&mut f, &mut h)?;
+        hex::encode(h.finalize())
+    };
+    if !got.eq_ignore_ascii_case(&want) {
+        let _ = std::fs::remove_file(&dl);
+        return Err(format!("校验失败：{} 与官方发布的哈希不符", asset.name).into());
+    }
+    if deb {
+        return Ok(Prepared { kind: Kind::Deb, version: rel.version.clone(), source: dl, target });
+    }
+    let source = if cfg!(target_os = "macos") {
+        let out = dl.parent().unwrap().join("extract");
+        let _ = std::fs::remove_dir_all(&out);
+        let st = std::process::Command::new("ditto").arg("-x").arg("-k").arg(&dl).arg(&out).status()?;
+        let _ = std::fs::remove_file(&dl);
+        if !st.success() {
+            return Err("解压更新包失败".into());
+        }
+        std::fs::read_dir(&out)?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "app")).ok_or("更新包里没有 .app")?
+    } else {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dl, std::fs::Permissions::from_mode(0o755))?;
+        }
+        dl
+    };
+    Ok(Prepared { kind: Kind::Replace, version: rel.version.clone(), source, target })
+}
+
+/// The program to run for `--apply-update`: the new build itself.
+fn helper_exe(p: &Prepared) -> PathBuf {
+    if p.source.is_dir() {
+        p.source.join("Contents/MacOS/opencraft-launcher")
+    } else {
+        p.source.clone()
+    }
+}
+
+/// Start swapping in a prepared update. The caller must exit the launcher
+/// right after this returns Ok (the helper waits for this process to end).
+pub fn apply(p: &Prepared, restart: bool) -> Result<()> {
+    super::config::flush();
+    match p.kind {
+        Kind::Replace => {
+            std::process::Command::new(helper_exe(p))
+                .arg("--apply-update")
+                .arg(std::process::id().to_string())
+                .arg(&p.target)
+                .arg(&p.source)
+                .arg(if restart { "1" } else { "0" })
+                .spawn()?;
+            Ok(())
+        }
+        Kind::Deb => {
+            // pkexec shows the system's password prompt; apt installs the .deb.
+            let st = std::process::Command::new("pkexec").args(["apt-get", "install", "-y", "--allow-downgrades"]).arg(&p.source).status();
+            match st {
+                Ok(s) if s.success() => {
+                    let _ = std::fs::remove_file(&p.source);
+                    if restart {
+                        std::process::Command::new(&p.target).arg("--update-finished").spawn()?;
+                    }
+                    Ok(())
+                }
+                Ok(_) => Err("安装被取消或失败".into()),
+                Err(_) => {
+                    paths::open_path(&p.source);
+                    Err("没有找到 pkexec，已用系统软件安装器打开新版本，请手动完成安装".into())
+                }
+            }
+        }
+    }
+}
+
+fn wait_for_exit(pid: u32) {
+    #[cfg(unix)]
+    for _ in 0..600 {
+        if unsafe { libc::kill(pid as i32, 0) } != 0 {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+        let h = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if !h.is_null() {
+            WaitForSingleObject(h, 60_000);
+            CloseHandle(h);
+        }
+        // Windows keeps the exe locked for a moment after exit.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+}
+
+fn remove_any(p: &Path) -> bool {
+    if p.is_dir() {
+        std::fs::remove_dir_all(p).is_ok()
+    } else {
+        std::fs::remove_file(p).is_ok() || !p.exists()
+    }
+}
+
+fn swap(target: &Path, source: &Path) -> std::result::Result<PathBuf, String> {
+    let backup = backup_name(target);
+    remove_any(&backup);
+    let mut moved = false;
+    for _ in 0..50 {
+        if std::fs::rename(target, &backup).is_ok() {
+            moved = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    if !moved {
+        return Err(format!("无法移动旧版本：{}", target.display()));
+    }
+    let r = if source.is_dir() {
+        std::fs::rename(source, target).map_err(|e| e.to_string())
+    } else {
+        std::fs::copy(source, target).map(|_| ()).map_err(|e| e.to_string()).and_then(|_| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(target, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        })
+    };
+    if let Err(e) = r {
+        // Roll back.
+        remove_any(target);
+        let _ = std::fs::rename(&backup, target);
+        return Err(format!("替换文件失败：{e}"));
+    }
+    Ok(backup)
+}
+
+fn relaunch(target: &Path, args: &[std::ffi::OsString]) {
+    let r = if target.is_dir() {
+        std::process::Command::new("open").arg("-n").arg(target).arg("--args").args(args).spawn()
+    } else {
+        std::process::Command::new(target).args(args).spawn()
+    };
+    if let Err(e) = r {
+        log::error!("relaunch failed: {e}");
+    }
+}
+
+/// Entry point of the new build started with
+/// `--apply-update <old pid> <target> <source> <restart 0|1>`.
+pub fn apply_helper(args: &[String]) -> Option<i32> {
+    let i = args.iter().position(|a| a == "--apply-update")?;
+    let (Some(pid), Some(target), Some(source), restart) = (args.get(i + 1).and_then(|p| p.parse::<u32>().ok()), args.get(i + 2), args.get(i + 3), args.get(i + 4).map(|r| r == "1").unwrap_or(true)) else {
+        return Some(2);
+    };
+    let (target, source) = (PathBuf::from(target), PathBuf::from(source));
+    // Only ever swap in *this* program: the running exe must be the source
+    // (or live inside the source .app). Stops the flag from being used to
+    // copy arbitrary files around.
+    let me = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
+    let src = source.canonicalize().ok();
+    let ok = match (&me, &src) {
+        (Some(me), Some(src)) => me == src || (src.is_dir() && me.starts_with(src)),
+        _ => false,
+    };
+    if !ok {
+        eprintln!("--apply-update: source is not this program");
+        return Some(2);
+    }
+    wait_for_exit(pid);
+    let result = swap(&target, &source);
+    if restart {
+        let args: Vec<std::ffi::OsString> = match &result {
+            Ok(backup) => vec!["--update-finished".into(), source.clone().into(), backup.clone().into()],
+            Err(e) => vec!["--update-failed".into(), e.into()],
+        };
+        relaunch(&target, &args);
+    }
+    Some(if result.is_ok() { 0 } else { 1 })
+}
+
+/// Message for the first frame after an update restart: Ok(new version) or Err(reason).
+static AFTER_UPDATE: std::sync::Mutex<Option<std::result::Result<String, String>>> = std::sync::Mutex::new(None);
+
+pub fn take_after_update() -> Option<std::result::Result<String, String>> {
+    AFTER_UPDATE.lock().unwrap().take()
+}
+
+/// Handle `--update-finished <staged> <backup>` / `--update-failed <reason>`
+/// at start-up: remember the message and clean up the leftovers.
+pub fn after_restart(args: &[String]) {
+    if let Some(i) = args.iter().position(|a| a == "--update-failed") {
+        let why = args.get(i + 1).cloned().unwrap_or_default();
+        *AFTER_UPDATE.lock().unwrap() = Some(Err(why));
+        return;
+    }
+    let Some(i) = args.iter().position(|a| a == "--update-finished") else {
+        // 自动下载并安装更新 swaps on exit without restarting, so a normal
+        // start sweeps that update's staged build and backup (never while an
+        // update is being applied: the helper is gone by the time we run).
+        if let Ok(target) = replace_target() {
+            let junk = [staging_name(&target), backup_name(&target)];
+            if junk.iter().any(|p| p.exists()) {
+                std::thread::spawn(move || {
+                    // Leave anything touched in the last minutes alone: another
+                    // instance may be downloading or applying it right now.
+                    let fresh = |p: &Path| p.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() < 300);
+                    for p in junk {
+                        if p.exists() && !fresh(&p) {
+                            remove_any(&p);
+                        }
+                    }
+                });
+            }
+        }
+        return;
+    };
+    *AFTER_UPDATE.lock().unwrap() = Some(Ok(VERSION.to_string()));
+    // Only delete our own leftovers (staged build, .old backup, mac staging dir).
+    let ours = |p: &Path| {
+        let n = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        n.ends_with(".old") || n.contains(".update") || p.ancestors().any(|a| a.file_name().is_some_and(|f| f == ".ocl-update"))
+    };
+    let mut junk: Vec<PathBuf> = args[i + 1..].iter().take(2).map(PathBuf::from).filter(|p| ours(p)).collect();
+    if let Some(stage) = junk.iter().find_map(|p| p.ancestors().find(|a| a.file_name().is_some_and(|f| f == ".ocl-update")).map(Path::to_path_buf)) {
+        junk.push(stage);
+    }
+    std::thread::spawn(move || {
+        // The helper may still be exiting; retry for a few seconds.
+        for _ in 0..30 {
+            junk.retain(|p| p.exists() && !remove_any(p));
+            if junk.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+    });
+}
+
+/* ---------------- shared controller (used by every layout's UI) ---------------- */
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Phase {
+    Idle,
+    Checking,
+    Latest,
+    Available,
+    Downloading,
+    /// Downloaded and verified; installs on 重启安装 (or on exit).
+    Ready,
+    Failed(String),
+}
+
+#[derive(Clone)]
+pub struct UpdateState {
+    pub phase: Phase,
+    pub release: Option<Release>,
+    pub task: Option<std::sync::Arc<Task>>,
+    pub prepared: Option<Prepared>,
+    /// The check was started automatically at launch (show the prompt once).
+    pub auto: bool,
+    /// The user closed the prompt for this session.
+    pub dismissed: bool,
+    /// Show the layout's update prompt (launch check / menu check), not just
+    /// the status on the settings page.
+    pub prompt: bool,
+}
+
+static STATE: std::sync::Mutex<UpdateState> = std::sync::Mutex::new(UpdateState { phase: Phase::Idle, release: None, task: None, prepared: None, auto: false, dismissed: false, prompt: false });
+static EXIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn state() -> UpdateState {
+    STATE.lock().unwrap().clone()
+}
+
+fn set(f: impl FnOnce(&mut UpdateState)) {
+    f(&mut STATE.lock().unwrap());
+    super::request_repaint();
+}
+
+/// The UI polls this and closes the window when set (after 重启安装).
+pub fn exit_requested() -> bool {
+    EXIT.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub fn dismiss() {
+    set(|s| s.dismissed = true);
+}
+
+/// Prism's 「跳过此版本」.
+pub fn skip_version() {
+    if let Some(v) = state().release.map(|r| r.version) {
+        super::config::update(|c| c.update_skipped = v);
+    }
+    dismiss();
+}
+
+/// Check the feed in the background. `auto` = launched at start-up (silent on
+/// errors, honours 跳过此版本); `prompt` = pop the layout's update prompt.
+pub fn start_check(auto: bool, prompt: bool) {
+    let busy = matches!(state().phase, Phase::Checking | Phase::Downloading);
+    if busy {
+        return;
+    }
+    set(|s| {
+        s.phase = Phase::Checking;
+        s.auto = auto;
+        s.prompt = prompt;
+        s.dismissed = false;
+    });
+    std::thread::spawn(move || {
+        let c = super::config::get();
+        let r = check(c.update_channel == "beta");
+        let skipped = |r: &Release| auto && r.version == c.update_skipped;
+        match r {
+            Ok(Some(rel)) if !skipped(&rel) => {
+                set(|s| {
+                    s.phase = Phase::Available;
+                    s.release = Some(rel);
+                });
+                if auto && matches!(c.update_mode.as_str(), "download" | "install_on_exit") {
+                    start_download();
+                }
+            }
+            Ok(_) => set(|s| s.phase = Phase::Latest),
+            Err(e) => set(|s| s.phase = if auto { Phase::Idle } else { Phase::Failed(format!("检查更新失败：{e}")) }),
+        }
+    });
+}
+
+/// Download + verify the available release (multi-threaded).
+pub fn start_download() {
+    let st = state();
+    let Some(rel) = st.release.clone() else { return };
+    if matches!(st.phase, Phase::Downloading | Phase::Ready) {
+        return;
+    }
+    let task = super::tasks::spawn(format!("下载启动器更新 {}", rel.version), move |t| {
+        t.stage("下载");
+        match prepare(&rel, Some(t)) {
+            Ok(p) => {
+                set(|s| {
+                    s.phase = Phase::Ready;
+                    s.prepared = Some(p);
+                    s.dismissed = false;
+                });
+                Ok(())
+            }
+            Err(e) => {
+                let msg = e.0.clone();
+                set(|s| s.phase = Phase::Failed(msg));
+                Err(e)
+            }
+        }
+    });
+    set(|s| {
+        s.phase = Phase::Downloading;
+        s.task = Some(task);
+    });
+}
+
+/// 重启安装: swap in the prepared build and restart. On success the window closes.
+/// Runs at most once at a time: the UI may call it again on the next frames
+/// while the window is closing.
+pub fn install_now() {
+    use std::sync::atomic::Ordering::SeqCst;
+    static INSTALLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if exit_requested() || INSTALLING.swap(true, SeqCst) {
+        return;
+    }
+    let Some(p) = state().prepared.clone() else {
+        INSTALLING.store(false, SeqCst);
+        return;
+    };
+    match apply(&p, true) {
+        Ok(()) => EXIT.store(true, SeqCst),
+        Err(e) => {
+            set(|s| {
+                s.phase = Phase::Failed(e.0);
+                s.prepared = None;
+            });
+            INSTALLING.store(false, SeqCst);
+        }
+    }
+    super::request_repaint();
+}
+
+/// On exit with 「自动下载并安装更新」: install without restarting.
+pub fn install_on_exit() {
+    if super::config::get().update_mode != "install_on_exit" || exit_requested() {
+        return;
+    }
+    if let Some(p) = state().prepared.filter(|p| p.kind == Kind::Replace) {
+        let _ = apply(&p, false);
+    }
+}
+
+/// Progress of the running download: fraction (None = indeterminate, e.g.
+/// while verifying) and a 「阶段 · 详情」 line.
+pub fn progress() -> Option<(Option<f32>, String)> {
+    let t = state().task?;
+    let s = t.state();
+    let text = if s.detail.is_empty() { s.stage } else { format!("{} · {}", s.stage, s.detail) };
+    Some((s.progress, text))
+}
+
+/// Release notes without the download table / markdown noise, for dialogs.
+pub fn notes_text(r: &Release) -> String {
+    let mut out = Vec::new();
+    for l in r.notes.lines() {
+        let t = l.trim();
+        if t.starts_with('|') || t.starts_with("macOS 版没有公证") {
+            continue;
+        }
+        let t = t.trim_start_matches('#').trim().replace("**", "").replace('`', "");
+        if (t == "下载" || t == format!("Open Craft Launcher {}", r.version)) && out.is_empty() {
+            continue;
+        }
+        let t = match t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
+            Some(rest) => format!("• {rest}"),
+            None => t,
+        };
+        out.push(t);
+    }
+    let s = out.join("\n");
+    let s = s.trim().to_string();
+    if s.is_empty() { "暂未上传更新日志".into() } else { s }
 }
 
 #[cfg(test)]

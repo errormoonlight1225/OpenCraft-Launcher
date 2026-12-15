@@ -55,6 +55,12 @@ pub struct Config {
     pub version_isolation: bool,
     /// How many times the game was started (百宝箱 → 查看启动计数).
     pub launch_count: u64,
+    /// notify | download | install_on_exit | off (PCL CE's 自动更新设置).
+    pub update_mode: String,
+    /// release | beta
+    pub update_channel: String,
+    /// Prism's 「跳过此版本」.
+    pub update_skipped: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -165,6 +171,9 @@ impl Default for Config {
             background: String::new(),
             dont_click_count: 0,
             launch_count: 0,
+            update_mode: "notify".into(),
+            update_channel: "release".into(),
+            update_skipped: String::new(),
             version_isolation: true,
         }
     }

@@ -64,7 +64,7 @@ jobs:
           APPIMAGE_ARCH: ${{ matrix.appimage_arch }}
         run: |
           set -e
-          VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          VERSION=$(grep -A3 'macro_rules! ocl_version' src/main.rs | grep -oE '"[^"]+"' | tr -d '"')
           BIN=target/${{ matrix.target }}/release/opencraft-launcher
           strip "$BIN" || true
           mkdir -p dist
@@ -137,13 +137,14 @@ jobs:
       - name: Bundle .app
         run: |
           set -e
-          VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          VERSION=$(grep -A3 'macro_rules! ocl_version' src/main.rs | grep -oE '"[^"]+"' | tr -d '"')
           APP="dist/Open Craft Launcher.app"
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
           lipo -create -output "$APP/Contents/MacOS/opencraft-launcher" \
             target/x86_64-apple-darwin/release/opencraft-launcher \
             target/aarch64-apple-darwin/release/opencraft-launcher
-          sed "s/@VERSION@/$VERSION/g" assets/macos/Info.plist > "$APP/Contents/Info.plist"
+          SHORT=$(echo "$VERSION" | cut -d. -f1-3)
+          sed -e "s/@SHORT_VERSION@/$SHORT/g" -e "s/@VERSION@/$VERSION/g" assets/macos/Info.plist > "$APP/Contents/Info.plist"
           ICONSET=$(mktemp -d)/icon.iconset
           mkdir -p "$ICONSET"
           for s in 16 32 128 256; do

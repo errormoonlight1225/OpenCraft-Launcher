@@ -218,6 +218,11 @@ mod tests {
         assert!(!newer("0.1.0", "0.1.0"));
         assert!(!newer("0.1.0", "0.1.1"));
         assert!(newer("1.2.0", "1.1.9"));
+        // four-part versions
+        assert!(newer("1.0.0.1", "1.0.0-beta.1"));
+        assert!(newer("1.0.0.2", "1.0.0.1"));
+        assert!(!newer("1.0.0.1", "1.0.0.1"));
+        assert!(newer("1.0.1", "1.0.0.1"));
     }
 
     #[test]

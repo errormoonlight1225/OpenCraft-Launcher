@@ -592,7 +592,7 @@ impl App {
         let p = ui.painter();
         p.text(bar.left_center() + Vec2::new(18.0, 0.0), Align2::LEFT_CENTER, "Open Craft", FontId::proportional(21.0), t.title_fg);
         let tw = 18.0 + 112.0;
-        p.text(egui::pos2(bar.left() + tw, bar.center().y + 2.0), Align2::LEFT_CENTER, concat!("v", env!("CARGO_PKG_VERSION")), FontId::proportional(11.0), t.title_fg.gamma_multiply(0.75));
+        p.text(egui::pos2(bar.left() + tw, bar.center().y + 2.0), Align2::LEFT_CENTER, concat!("v", ocl_version!()), FontId::proportional(11.0), t.title_fg.gamma_multiply(0.75));
         // tabs centred
         let tabs = [(Page::Home, ph::PLAY, "启动"), (Page::Download, ph::DOWNLOAD_SIMPLE, "下载"), (Page::Network, ph::LINK, "联机"), (Page::Settings, ph::GEAR_SIX, "设置"), (Page::More, ph::SQUARES_FOUR, "更多")];
         let tab_w = 98.0;

@@ -1,6 +1,6 @@
 [package]
 name = "opencraft-launcher"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 edition = "2021"
 description = "Open Craft Launcher - a Minecraft launcher with Lua plugins"
 license = "MIT"

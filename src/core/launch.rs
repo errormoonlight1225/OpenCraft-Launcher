@@ -270,7 +270,7 @@ pub fn prepare(id: &str, opts: &Options, task: Option<&Task>) -> Result<Prepared
     vars.insert("version_type", "OpenCraft".into());
     vars.insert("natives_directory", natives.display().to_string());
     vars.insert("launcher_name", "OpenCraftLauncher".into());
-    vars.insert("launcher_version", env!("CARGO_PKG_VERSION").into());
+    vars.insert("launcher_version", super::VERSION.into());
     vars.insert("classpath", cp.join(CP_SEP));
     vars.insert("classpath_separator", CP_SEP.into());
     vars.insert("library_directory", paths::libraries().display().to_string());

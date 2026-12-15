@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use ureq::Agent;
 
-pub const UA: &str = concat!("OpenCraftLauncher/", env!("CARGO_PKG_VERSION"));
+pub const UA: &str = concat!("OpenCraftLauncher/", ocl_version!());
 
 /// Use ring as the process-wide TLS crypto provider (no aws-lc / cmake needed).
 #[allow(deprecated)]

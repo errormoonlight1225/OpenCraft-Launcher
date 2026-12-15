@@ -37,7 +37,7 @@ pub fn request_repaint() {
     }
 }
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = ocl_version!();
 
 /* ---------------- toasts (shown by the UI) ---------------- */
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -57,4 +57,14 @@ pub fn toast(msg: impl Into<String>, kind: ToastKind) {
 
 pub fn take_toasts() -> Vec<(String, ToastKind)> {
     std::mem::take(&mut *TOASTS.lock().unwrap())
+}
+
+#[cfg(test)]
+mod version_tests {
+    #[test]
+    fn version_matches_cargo() {
+        // Cargo.toml must hold the first three parts of the launcher version.
+        let cargo = env!("CARGO_PKG_VERSION");
+        assert!(super::VERSION == cargo || super::VERSION.starts_with(&format!("{cargo}.")), "{} vs Cargo {cargo}", super::VERSION);
+    }
 }

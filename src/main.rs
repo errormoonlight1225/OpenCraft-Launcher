@@ -2,6 +2,15 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![allow(dead_code)]
 
+/// The launcher's version as users see it (four parts, e.g. 1.0.0.1). Cargo
+/// only accepts three-part semver, so Cargo.toml holds the first three; a
+/// test in `core` keeps the two in step. The release workflow reads it here.
+macro_rules! ocl_version {
+    () => {
+        "1.0.0.1"
+    };
+}
+
 mod cli;
 mod core;
 mod network;

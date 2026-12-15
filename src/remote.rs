@@ -564,11 +564,13 @@ fn mods_install(inst: &instances::Instance, args: &Value) -> Result<Vec<String>,
         if !safe_name(&file) {
             return Err("BAD_FILENAME".into());
         }
-        let (status, bytes) = net::get_raw(url, &[]).map_err(|e| e.0)?;
-        if status != 200 {
-            return Err(format!("HTTP {status}"));
-        }
-        if bytes.len() > 256 * 1024 * 1024 {
+        let tmp = crate::core::paths::tmp().join(format!("remote-{}-{file}", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        net::download(&net::Download::new(url.to_string(), tmp.clone()), None).map_err(|e| e.0)?;
+        let too_big = std::fs::metadata(&tmp).map(|m| m.len() > 256 * 1024 * 1024).unwrap_or(true);
+        let bytes = if too_big { Vec::new() } else { std::fs::read(&tmp).map_err(|e| e.to_string())? };
+        let _ = std::fs::remove_file(&tmp);
+        if too_big {
             return Err("TOO_LARGE".into());
         }
         use sha1::Digest;

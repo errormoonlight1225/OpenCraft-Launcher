@@ -111,15 +111,15 @@ pub fn load_all() -> Vec<Source> {
 
 /// Download, verify and install a plugin from a source entry.
 pub fn install(e: &Entry) -> Result<String> {
-    let (s, bytes) = net::get_raw(&e.download, &[])?;
-    if s != 200 {
-        return Err(format!("下载失败 (HTTP {s})").into());
-    }
+    let tmp = paths::tmp().join(format!("{}.ocplugin", e.id));
+    let _ = std::fs::remove_file(&tmp);
+    // Multi-threaded download (segments for large plugins).
+    net::download(&net::Download::new(e.download.clone(), tmp.clone()), None)?;
+    let bytes = std::fs::read(&tmp)?;
     if !e.sha256.is_empty() && !net::sha256_bytes(&bytes).eq_ignore_ascii_case(&e.sha256) {
+        let _ = std::fs::remove_file(&tmp);
         return Err("插件校验失败（sha256 不匹配）".into());
     }
-    let tmp = paths::tmp().join(format!("{}.ocplugin", e.id));
-    std::fs::write(&tmp, &bytes)?;
     let r = super::install_local(&tmp);
     let _ = std::fs::remove_file(&tmp);
     r

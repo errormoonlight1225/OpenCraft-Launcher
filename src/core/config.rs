@@ -30,6 +30,8 @@ pub struct Config {
     /// official | bmclapi | auto
     pub mirror: String,
     pub concurrency: usize,
+    /// Threads per file for large downloads (HTTP Range segments).
+    pub download_threads: usize,
     pub selected_account: Option<String>,
     pub selected_instance: Option<String>,
     pub ms_client_id: String,
@@ -146,6 +148,7 @@ impl Default for Config {
             fullscreen: false,
             mirror: "auto".into(),
             concurrency: 32,
+            download_threads: 8,
             selected_account: None,
             selected_instance: None,
             ms_client_id: String::new(),

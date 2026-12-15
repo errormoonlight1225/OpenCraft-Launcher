@@ -376,6 +376,8 @@ fn download(app: &mut App, ui: &mut Ui) {
         });
         section(ui, &t, "并发", |ui| {
             ui.add(egui::Slider::new(&mut c.concurrency, 1..=64).text("同时下载的文件数"));
+            ui.add(egui::Slider::new(&mut c.download_threads, 1..=32).text("单个大文件的下载线程数"));
+            ui.label(weak(&t, "4 MB 以上的文件（游戏本体、Java、整合包、插件、启动器更新等）会分块多线程下载。"));
         });
         section(ui, &t, "版本列表", |ui| {
             ui.checkbox(&mut c.show_snapshots, "显示快照版");

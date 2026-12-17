@@ -66,10 +66,19 @@ Prism 布局有自己的「用户界面」设置，和 Prism Launcher 一样分�
 - 默认关闭。开启前需要同意[免责声明](docs/OC_REMOTE_DISCLAIMER.md)，并逐项勾选允许的权限；每个服务器第一次发指令时会弹窗询问是否信任，可以随时撤销
 - 服主：在启动器里注册服务器拿到密钥，然后安装 [Paper 插件或 Fabric 服务端模组](server-plugins)，或直接调用 [HTTP API](server/README.md)
 
-**Beta：保存服务器地图**（更多 → Beta）
+**Beta：OpenCraft Agent**（更多 → Beta，默认关闭，开启前需同意使用须知）
 
-- 为实例查找并安装 Modrinth 上与版本 / 加载器匹配的地图下载模组（WorldTools、World Downloader 等），安装后在游戏里把服务器地图保存为单人存档
-- 只在客户端保存你已经加载过的区块。请先取得服主许可
+像 Lunar 一样不需要模组加载器：启动原版实例时，启动器自动用 `-javaagent` 注入内置的 OpenCraft Agent（[`agent/`](agent)，纯 Java、无依赖），通过 Mojang 官方混淆映射在运行时找到游戏里的类。支持原版 1.14.4 及以上（26.x 起游戏不再混淆，Fabric 等加载器实例也能用）。
+
+- **AI 控制（MCP）**：`opencraft-launcher --mcp` 是一个 stdio [MCP](https://modelcontextprotocol.io) 服务器，AI 客户端可以列出 / 启动实例、截图看画面、读取状态 / 背包 / 箱子 / 聊天 / 附近实体和方块，并像玩家一样操作：按键、转视角、走到坐标、挖方块、右键方块、攻击、切换物品栏、点击界面按钮和物品格、输入文字、发聊天和指令。Agent 只在 127.0.0.1 上监听，并且需要随机令牌
+  ```
+  claude mcp add opencraft -- /path/to/opencraft-launcher --mcp
+  ```
+- **F9 地图下载**（1.18 及以上）：单人和服务器里都能用。按 F9 开始，客户端加载过的区块会连同箱子等容器里的物品（需要打开过）一起记录，再按 F9 或断开连接时保存为单人存档（虚空世界，不会生成新地形）。请先取得服主许可
+
+**Beta：服务器地图下载（模组版）**
+
+- 为实例查找并安装 Modrinth 上与版本 / 加载器匹配的地图下载模组（WorldTools、World Downloader 等），适合模组实例或 1.18 以前的版本
 
 **插件**
 
@@ -123,6 +132,7 @@ opencraft-launcher --net-login --net-mc                        # 用当前 Minec
 opencraft-launcher --remote-session 生存服 --address mc.example.com  # 不开游戏，手动连接远程服务（调试插件用）
 opencraft-launcher --check-update                            # 检查官方是否有新版本
 opencraft-launcher --self-update                             # 下载、校验并替换为新版本（下次打开生效）
+opencraft-launcher --mcp                                     # MCP 服务器（stdio），让 AI 控制游戏（需在 Beta 里开启）
 ```
 
 ## 从源码构建
@@ -142,6 +152,8 @@ macOS 10.12 兼容构建：
 MACOSX_DEPLOYMENT_TARGET=10.12 cargo build --release --target x86_64-apple-darwin
 ```
 
+游戏内 Agent 需要 JDK 11 以上（编译成 Java 8 字节码），改完 `agent/` 后运行 `sh agent/build.sh` 重新生成内置的 `agent/opencraft-agent.jar`。
+
 ## 发布
 
 推送 `v*` 标签后，GitHub Actions 会构建 Windows x64/arm64、macOS universal（x64 部分最低 10.12）、Linux x64/arm64，并创建 Release。
@@ -156,6 +168,8 @@ src/network.rs   OpenCraft 联机客户端
 src/ocauth.rs    OpenCraft 网络登录
 src/remote.rs    OC 远程服务客户端
 src/cli.rs       命令行
+src/mcp.rs       MCP 服务器（--mcp）
+agent/           OpenCraft Agent：注入游戏的 Java agent（AI 控制、F9 地图下载）
 plugin-source/   官方插件源（index.json + 插件）
 server/          OpenCraft 联机 / 远程服务服务器（Node.js）
 server-plugins/  OC 远程服务的 Paper 插件和 Fabric 服务端模组（Java）

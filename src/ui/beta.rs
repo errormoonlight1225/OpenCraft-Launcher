@@ -1,8 +1,9 @@
-//! 更多 → Beta: experimental features. For now: 服务器地图下载.
+//! 更多 → Beta: experimental features: OpenCraft Agent (AI control over MCP,
+//! F9 world download in vanilla) and 服务器地图下载 with mods.
 
 use super::widgets::*;
 use super::App;
-use crate::core::{instances, platform, worlddl, ToastKind};
+use crate::core::{agent, config, instances, platform, worlddl, ToastKind};
 use egui::{RichText, Ui};
 use egui_phosphor::regular as ph;
 
@@ -11,7 +12,11 @@ pub struct State {
     inst: String,
     job: Async<String>,
     agreed: bool,
+    agent_agreed: bool,
 }
+
+/// Bump when the notice below changes materially.
+const AGENT_NOTICE: u32 = 1;
 
 pub fn show(app: &mut App, ui: &mut Ui) {
     let t = app.theme.clone();
@@ -33,15 +38,17 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 ui.label(RichText::new(ph::FLASK).size(26.0).color(t.accent));
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("服务器地图下载").size(17.0).strong());
+                        ui.label(RichText::new("测试版功能").size(17.0).strong());
                         ui.label(RichText::new(" BETA ").size(11.0).color(egui::Color32::WHITE).background_color(t.warn));
                     });
-                    ui.label(weak(&t, "把你在服务器里加载过的区块保存成单人存档。由开源的地图下载模组完成，启动器负责挑选兼容的版本、安装并说明用法。"));
+                    ui.label(weak(&t, "还在打磨中的功能。可能会有问题，欢迎反馈。"));
                 });
             });
         });
 
-        section(ui, &t, "使用前请注意", |ui| {
+        agent_section(ui, &t, st);
+
+        section(ui, &t, "服务器地图下载：使用前请注意", |ui| {
             ui.label(RichText::new(format!("{}  很多服务器禁止下载地图，违反规则可能被封禁。只下载你有权保存的地图（例如自己的服务器，或服主明确允许）。", ph::WARNING)).color(t.warn));
             ui.label(weak(&t, "· 只能保存你的客户端已经加载过的区块：想要哪片区域，就要亲自走到那里。"));
             ui.label(weak(&t, "· 箱子等容器的内容需要打开过才会被保存；实体、地图画等取决于模组。"));
@@ -49,7 +56,9 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             ui.checkbox(&mut st.agreed, "我明白，并且只会下载我有权保存的地图");
         });
 
-        section(ui, &t, "为实例安装地图下载模组", |ui| {
+        section(ui, &t, "服务器地图下载（模组版）", |ui| {
+            ui.label(weak(&t, "原版 1.18 及以上的实例可以直接用上面 OpenCraft Agent 的 F9 下载，不需要模组。下面适用于 Fabric / Forge 等装了模组加载器的实例：由开源的地图下载模组完成，启动器负责挑选兼容的版本、安装并说明用法。"));
+            ui.add_space(4.0);
             if list.is_empty() {
                 ui.label(weak(&t, "还没有实例，先去「下载」安装一个带 Fabric / Forge 的版本。"));
                 return;
@@ -126,6 +135,85 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 let _ = open::that_detached(worlddl::saves_dir(inst));
             }
         });
+    });
+}
+
+fn mcp_command() -> String {
+    // inside an AppImage current_exe() is a temporary mount; use the image itself
+    std::env::var("APPIMAGE").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "opencraft-launcher".into()))
+}
+
+fn code_block(ui: &mut Ui, t: &super::theme::Theme, title: &str, code: &str) {
+    ui.horizontal(|ui| {
+        ui.label(weak(t, title));
+        if ui.small_button(format!("{}  复制", ph::COPY)).clicked() {
+            ui.ctx().copy_text(code.to_string());
+            crate::core::toast("已复制", ToastKind::Success);
+        }
+    });
+    egui::Frame::new().fill(ui.visuals().extreme_bg_color).corner_radius(4.0).inner_margin(8.0).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.add(egui::Label::new(RichText::new(code).monospace().size(12.0)).wrap());
+    });
+    ui.add_space(4.0);
+}
+
+fn agent_section(ui: &mut Ui, t: &super::theme::Theme, st: &mut State) {
+    let cfg = config::get().agent;
+    let accepted = cfg.accepted >= AGENT_NOTICE;
+    section(ui, t, "OpenCraft Agent（AI 控制 · 地图下载）", |ui| {
+        ui.label(weak(t, "启动原版实例时由启动器自动注入，像 Lunar 一样不需要 Fabric / Forge。支持 Minecraft 1.14.4 到最新版（地图下载需要 1.18 及以上）；装了模组加载器的实例不会注入。"));
+        ui.add_space(6.0);
+        if !accepted {
+            ui.label(RichText::new(format!("{}  使用前请注意", ph::WARNING)).strong().color(t.warn));
+            ui.label("· AI 控制能做玩家能做的一切：走动、挖放方块、打开箱子、点菜单、发聊天和命令。它可能做出你不想要的操作，请在能承担后果的存档或服务器里使用，并留意它在做什么。");
+            ui.label("· 很多服务器把自动操作（机器人）和下载地图视为作弊，可能导致封禁。只在允许的服务器上使用，例如你自己的服务器。");
+            ui.label("· 只有你自己电脑上的 MCP 客户端（如 Claude Desktop、Claude Code）能连上游戏，连接需要每次启动随机生成的密钥。");
+            ui.checkbox(&mut st.agent_agreed, "我已了解，并对使用后果负责");
+            ui.add_enabled_ui(st.agent_agreed, |ui| {
+                if primary(ui, t, "同意并继续").clicked() {
+                    config::update(|c| c.agent.accepted = AGENT_NOTICE);
+                }
+            });
+            return;
+        }
+        let mut mcp = cfg.mcp;
+        if ui.checkbox(&mut mcp, RichText::new("AI 控制（MCP）").strong()).changed() {
+            config::update(|c| c.agent.mcp = mcp);
+        }
+        ui.label(weak(t, "      让 AI 通过 MCP 看到游戏画面、读取状态，并像玩家一样操作。"));
+        let mut wdl = cfg.worlddl;
+        if ui.checkbox(&mut wdl, RichText::new("F9 地图下载").strong()).changed() {
+            config::update(|c| c.agent.worlddl = wdl);
+        }
+        ui.label(weak(t, "      游戏里按 F9 开始，再按一次停止并保存为单人存档；打开过的箱子会连同物品一起保存。退出服务器时也会自动保存。"));
+        if mcp || wdl {
+            ui.label(weak(t, "改动在下次启动游戏时生效。"));
+        }
+
+        if mcp {
+            ui.add_space(8.0);
+            ui.label(RichText::new("连接 AI").strong());
+            let exe = mcp_command();
+            let claude_code = format!("claude mcp add opencraft -- \"{exe}\" --mcp");
+            let desktop = serde_json::to_string_pretty(&serde_json::json!({"mcpServers": {"opencraft": {"command": exe, "args": ["--mcp"]}}})).unwrap_or_default();
+            code_block(ui, t, "Claude Code：在终端运行", &claude_code);
+            code_block(ui, t, "Claude Desktop 等其他 MCP 客户端：加入配置文件（如 claude_desktop_config.json）", &desktop);
+            ui.label(weak(t, "然后让 AI 启动一个原版实例（launch_game），或者你先在启动器里启动游戏，AI 会自动连上。"));
+            ui.add_space(6.0);
+            let running = super::cache::get("agent-sessions", agent::sessions);
+            if running.is_empty() {
+                ui.label(weak(t, format!("{}  现在没有已连接的游戏", ph::PLUGS)));
+            }
+            for s in &running {
+                ui.label(RichText::new(format!("{}  {}（Minecraft {}）已就绪", ph::PLUGS_CONNECTED, s.instance, s.version)).color(t.success));
+            }
+        }
+        ui.add_space(4.0);
+        if ui.small_button("重新查看使用须知").clicked() {
+            config::update(|c| c.agent.accepted = 0);
+            st.agent_agreed = false;
+        }
     });
 }
 

@@ -61,6 +61,19 @@ pub struct Config {
     pub update_channel: String,
     /// Prism's 「跳过此版本」.
     pub update_skipped: String,
+    /// Beta: OpenCraft Agent (AI control over MCP, F9 world download).
+    pub agent: AgentConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct AgentConfig {
+    /// Let AI tools see and control the game through `--mcp`.
+    pub mcp: bool,
+    /// F9 world download in vanilla 1.18+.
+    pub worlddl: bool,
+    /// Version of the notice the player accepted.
+    pub accepted: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -174,6 +187,7 @@ impl Default for Config {
             update_mode: "notify".into(),
             update_channel: "release".into(),
             update_skipped: String::new(),
+            agent: AgentConfig::default(),
             version_isolation: true,
         }
     }

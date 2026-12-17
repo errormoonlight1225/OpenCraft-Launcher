@@ -8,3 +8,4 @@ server-plugins/.gradle/
 server-plugins/build/
 server-plugins/*/build/
 server-plugins/*/run/
+agent/build/

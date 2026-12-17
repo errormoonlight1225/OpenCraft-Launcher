@@ -199,7 +199,7 @@ impl App {
         let page = match std::env::var("OCL_START_PAGE").as_deref() {
             Ok("network") => Page::Network,
             Ok("settings") => Page::Settings,
-            Ok("more") => Page::More,
+            Ok("more") | Ok("beta") => Page::More,
             Ok("download") => Page::Download,
             Ok("accounts") => Page::Accounts,
             Ok("plugins") => Page::Plugins,
@@ -222,7 +222,7 @@ impl App {
             plugins: Default::default(),
             net: Default::default(),
             remote: Default::default(),
-            more: Default::default(),
+            more: { let mut m = more::State::default(); if std::env::var("OCL_START_PAGE").as_deref() == Ok("beta") { m.sub = more::Sub::Beta; } m },
             toolbox: Default::default(),
             message: None,
             update_dialog: false,

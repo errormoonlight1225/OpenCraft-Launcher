@@ -33,6 +33,12 @@ jobs:
             echo "::error::Tag $T does not match the version in src/main.rs ($V) at $GITHUB_SHA"
             exit 1
           fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Embedded OpenCraft Agent jar matches its sources
+        run: sh agent/build.sh --check
 
   build:
     needs: verify

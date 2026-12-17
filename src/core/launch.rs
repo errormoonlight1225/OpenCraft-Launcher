@@ -310,6 +310,9 @@ pub fn prepare(id: &str, opts: &Options, task: Option<&Task>) -> Result<Prepared
     jvm.push("-Dstderr.encoding=UTF-8".into());
     jvm.push("-Dlog4j2.formatMsgNoLookups=true".into());
     jvm.extend(auth.jvm.clone());
+    if let Some(a) = super::agent::jvm_arg(&inst, &version, &game_dir, task) {
+        jvm.push(a);
+    }
     jvm.extend(split_args(&cfg.jvm_args));
     jvm.extend(split_args(&inst.settings.jvm_args));
 

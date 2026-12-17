@@ -64,3 +64,15 @@ jobs:
       - name: Build OpenCraft Remote plugin and mod
         working-directory: server-plugins
         run: gradle build --no-daemon
+
+  agent:
+    name: OpenCraft Agent (javac)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Embedded jar matches the sources
+        run: sh agent/build.sh --check

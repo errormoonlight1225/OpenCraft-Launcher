@@ -1,0 +1,5 @@
+Manifest-Version: 1.0
+Premain-Class: opencraft.agent.Agent
+Agent-Class: opencraft.agent.Agent
+Can-Retransform-Classes: false
+Implementation-Title: OpenCraft Agent

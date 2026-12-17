@@ -1,6 +1,7 @@
 //! Launcher core: everything that does not draw pixels.
 
 pub mod accounts;
+pub mod agent;
 pub mod config;
 pub mod hooks;
 pub mod install;

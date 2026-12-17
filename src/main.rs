@@ -13,6 +13,7 @@ macro_rules! ocl_version {
 
 mod cli;
 mod core;
+mod mcp;
 mod network;
 mod ocauth;
 mod p2p;
@@ -60,6 +61,11 @@ fn main() {
     core::selfupdate::after_restart(&args);
     core::net::init_tls();
     remote::init();
+    if args.iter().any(|a| a == "--mcp") {
+        // stdout belongs to the MCP protocol from here on
+        crate::core::config::get();
+        std::process::exit(mcp::main());
+    }
     if let Some(code) = cli::main(&args) {
         core::config::flush();
         std::process::exit(code);

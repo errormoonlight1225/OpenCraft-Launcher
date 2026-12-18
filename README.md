@@ -1,7 +1,7 @@
 <div align="center">
 
 <img src="assets/logo.svg" width="96" alt="">
-
+# Claude AI 生成
 # Open Craft Launcher
 
 一个用 Rust 编写、可以用 Lua 插件扩展的 Minecraft 启动器。

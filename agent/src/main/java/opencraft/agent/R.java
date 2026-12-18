@@ -274,6 +274,14 @@ final class R {
         return method(o.getClass(), name, args);
     }
 
+    /** A static method by readable class name, for hot loops; null when missing. */
+    static Method findStatic(String cls, String name, Object... args) {
+        Class<?> c = clsOrNull(cls);
+        if (c == null) return null;
+        Method m = method(c, name, args);
+        return m != null && Modifier.isStatic(m.getModifiers()) ? m : null;
+    }
+
     static Object invokeRaw(Method m, Object o, Object... args) {
         try {
             return m.invoke(o, args);

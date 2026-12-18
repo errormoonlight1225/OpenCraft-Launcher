@@ -84,14 +84,42 @@ fn mappings(version: &Value, mc: &str, task: Option<&super::Task>) -> Result<Opt
 
 pub fn enabled() -> bool {
     let c = config::get().agent;
-    c.mcp || c.worlddl
+    c.mcp || c.worlddl || c.ingame
+}
+
+pub fn hud_path() -> PathBuf {
+    dir().join("hud.json")
+}
+
+/// Write the HUD settings where running games pick them up (within a second).
+pub fn write_hud() -> Result<()> {
+    let h = config::get().agent.hud;
+    let v = json!({
+        "enabled": h.enabled,
+        "lang": h.lang,
+        "color": h.color,
+        "background": h.background,
+        "fullbright": h.fullbright,
+        "toggleSprint": h.toggle_sprint,
+        "toggleSneak": h.toggle_sneak,
+        "zoomFactor": h.zoom_factor,
+        "keyZoom": h.key_zoom,
+        "keyHud": h.key_hud,
+        "keyFullbright": h.key_fullbright,
+        "modules": h.modules().iter().map(|m| json!({"id": m.id, "on": m.on, "pos": m.pos})).collect::<Vec<_>>(),
+    });
+    let path = hud_path();
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&v)?)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
 }
 
 /// The `-javaagent:` argument for this launch, or None when the agent is
 /// off or cannot run in this game (the reason goes to the log).
 pub fn jvm_arg(inst: &instances::Instance, version: &Value, game_dir: &std::path::Path, task: Option<&super::Task>) -> Option<String> {
     let cfg = config::get().agent;
-    if !(cfg.mcp || cfg.worlddl) {
+    if !(cfg.mcp || cfg.worlddl || cfg.ingame) {
         return None;
     }
     if let Err(why) = supports(version, &inst.mc_version, &inst.loader) {
@@ -103,7 +131,13 @@ pub fn jvm_arg(inst: &instances::Instance, version: &Value, game_dir: &std::path
         let maps = mappings(version, &inst.mc_version, task)?;
         let session = sessions_dir().join(format!("{}.json", safe(&inst.id)));
         let _ = std::fs::remove_file(&session);
-        let conf = json!({
+        let hud = if cfg.ingame {
+            write_hud()?;
+            hud_path().display().to_string()
+        } else {
+            String::new()
+        };
+        let mut conf = json!({
             "mappings": maps.map(|p| p.display().to_string()).unwrap_or_default(),
             "session": session.display().to_string(),
             "version": inst.mc_version,
@@ -112,6 +146,9 @@ pub fn jvm_arg(inst: &instances::Instance, version: &Value, game_dir: &std::path
             "rpc": cfg.mcp,
             "worlddl": cfg.worlddl && worlddl_supported(&inst.mc_version),
         });
+        if !hud.is_empty() {
+            conf["hud"] = json!(hud);
+        }
         let conf_path = dir().join(format!("{}.config.json", safe(&inst.id)));
         std::fs::write(&conf_path, serde_json::to_vec_pretty(&conf)?)?;
         Ok(format!("-javaagent:{}={}", jar.display(), conf_path.display()))

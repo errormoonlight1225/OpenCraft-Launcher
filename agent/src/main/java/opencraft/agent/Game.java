@@ -36,7 +36,7 @@ final class Game {
                     Object opts = R.get(Agent.mc, "options");
                     // Keep running when the window is not focused, which is the
                     // normal case while an AI is driving the game.
-                    R.set(opts, "pauseOnLostFocus", false);
+                    if (Agent.flag("rpc", true)) R.set(opts, "pauseOnLostFocus", false);
                 } catch (Throwable t) {
                     Agent.info("init: " + t);
                 }
@@ -97,6 +97,7 @@ final class Game {
     private static void tick() throws Exception {
         long now = System.currentTimeMillis();
         Object opts = R.get(Agent.mc, "options");
+        Hud.updateLang(opts);
         for (Iterator<Map.Entry<String, Long>> it = held.entrySet().iterator(); it.hasNext(); ) {
             Map.Entry<String, Long> e = it.next();
             Object km = keyMapping(opts, e.getKey());

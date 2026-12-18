@@ -616,51 +616,13 @@ fn prism(app: &mut App, ui: &mut Ui) {
     }
 
     // right action bar: big icon, name, then flat tool buttons
-    let mut b = ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(Vec2::new(6.0, 10.0))));
+    let mut bo = ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(Vec2::new(6.0, 10.0))));
     let inst = sel.and_then(|s| app.home.list.iter().find(|i| i.id == s).cloned());
     let Some(i) = inst else {
-        b.vertical_centered(|ui| ui.label(weak(&t, "未选择实例")));
+        bo.vertical_centered(|ui| ui.label(weak(&t, "未选择实例")));
         return;
     };
-    b.vertical_centered(|ui| {
-        ui.add_space(4.0);
-        instance_tile(ui, &i.loader, 64.0);
-        ui.add_space(6.0);
-        ui.label(RichText::new(&i.id).size(13.5));
-    });
-    b.add_space(6.0);
-    let w = b.available_width();
     let running = running_of(&i.id);
-    let icons = pc.icons.clone();
-    // returns (main clicked, arrow response)
-    let tool = |ui: &mut Ui, icon: &str, color: Color32, label: &str, enabled: bool, menu: bool| -> (bool, Option<egui::Response>) {
-        let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 27.0), if enabled { Sense::click() } else { Sense::hover() });
-        let arrow_r = Rect::from_min_max(egui::pos2(r.right() - 20.0, r.top()), r.max);
-        let over_arrow = menu && resp.hover_pos().map(|p| arrow_r.contains(p)).unwrap_or(false);
-        if enabled && resp.hovered() {
-            ui.painter().rect_filled(r, 3.0, t.hover);
-            ui.painter().rect_stroke(r, 3.0, Stroke::new(1.0, mix(t.border, t.accent, 0.4)), egui::StrokeKind::Inside);
-            if menu {
-                ui.painter().vline(arrow_r.left(), r.y_range().shrink(5.0), Stroke::new(1.0, t.border));
-            }
-        }
-        let fg = if enabled { t.text } else { t.weak.gamma_multiply(0.7) };
-        let ic = if enabled { super::prism::icon_color(&icons, color, &t) } else { fg };
-        ui.painter().text(r.left_center() + Vec2::new(11.0, 0.0), Align2::CENTER_CENTER, icon, FontId::proportional(15.0), ic);
-        ui.painter().text(r.left_center() + Vec2::new(24.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.0), fg);
-        if menu {
-            ui.painter().text(arrow_r.center(), Align2::CENTER_CENTER, ph::CARET_DOWN, FontId::proportional(11.0), fg);
-        }
-        let clicked = resp.clicked() && !over_arrow;
-        let arrow = if menu && resp.clicked() && over_arrow { Some(resp) } else { None };
-        (clicked, arrow)
-    };
-    let sep = |ui: &mut Ui| {
-        ui.add_space(3.0);
-        let (r, _) = ui.allocate_exact_size(Vec2::new(w, 1.0), Sense::hover());
-        ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, t.border));
-        ui.add_space(3.0);
-    };
     let mut act = None;
     // Prism's shortcuts (Ctrl+K kill, Ctrl+G group, Ctrl+I edit) plus Enter / Delete,
     // only when no text field has focus and no dialog is open.
@@ -675,46 +637,89 @@ fn prism(app: &mut App, ui: &mut Ui) {
             }
         });
     }
-    let green = Color32::from_rgb(0x27, 0xae, 0x60);
-    let (go, menu) = tool(&mut b, ph::PLAY, green, "启动", running.is_none(), true);
-    if go {
-        act = Some(PAct::Launch);
-    }
-    if let Some(m) = menu {
-        app.home.prism_menu = Some(("launch".into(), m.rect));
-    }
-    if tool(&mut b, ph::X_SQUARE, t.danger, "终止", running.is_some(), false).0 {
-        act = Some(PAct::Kill);
-    }
-    sep(&mut b);
-    if tool(&mut b, ph::NOTE_PENCIL, Color32::from_rgb(0x8e, 0x5c, 0x2e), "编辑", true, false).0 {
-        act = Some(PAct::Edit);
-    }
-    if tool(&mut b, ph::TAG, Color32::from_rgb(0x16, 0xa0, 0x85), "更改分组", true, false).0 {
-        act = Some(PAct::Group);
-    }
-    if tool(&mut b, ph::FOLDER, Color32::from_rgb(0xc0, 0x8a, 0x3e), "文件夹", true, false).0 {
-        act = Some(PAct::Folder);
-    }
-    let (ex, menu) = tool(&mut b, ph::EXPORT, Color32::from_rgb(0x27, 0xae, 0x60), "导出", true, true);
-    if ex {
-        act = Some(PAct::Export);
-    }
-    if let Some(m) = menu {
-        app.home.prism_menu = Some(("export".into(), m.rect));
-    }
-    if tool(&mut b, ph::PUZZLE_PIECE, Color32::from_rgb(0x9b, 0x59, 0xb6), "模组", true, false).0 {
-        act = Some(PAct::Mods);
-    }
-    if tool(&mut b, ph::ARROWS_CLOCKWISE, Color32::from_rgb(0x29, 0x80, 0xb9), "服务器同步", true, false).0 {
-        act = Some(PAct::Sync);
-    }
-    if tool(&mut b, ph::TERMINAL_WINDOW, Color32::from_rgb(0x5d, 0x6d, 0x7e), "日志", true, false).0 {
-        act = Some(PAct::Logs);
-    }
-    if tool(&mut b, ph::TRASH, t.danger, "删除", running.is_none(), false).0 {
-        act = Some(PAct::Delete);
-    }
+    let mut prism_menu = app.home.prism_menu.clone();
+    // scrolls when the window is too short for every button
+    egui::ScrollArea::vertical().id_salt("prism-bar").auto_shrink([false, false]).show(&mut bo, |b| {
+        b.vertical_centered(|ui| {
+            ui.add_space(4.0);
+            instance_tile(ui, &i.loader, 64.0);
+            ui.add_space(6.0);
+            ui.label(RichText::new(&i.id).size(13.5));
+        });
+        b.add_space(6.0);
+        let w = b.available_width();
+        let icons = pc.icons.clone();
+        // returns (main clicked, arrow response)
+        let tool = |ui: &mut Ui, icon: &str, color: Color32, label: &str, enabled: bool, menu: bool| -> (bool, Option<egui::Response>) {
+            let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 27.0), if enabled { Sense::click() } else { Sense::hover() });
+            let arrow_r = Rect::from_min_max(egui::pos2(r.right() - 20.0, r.top()), r.max);
+            let over_arrow = menu && resp.hover_pos().map(|p| arrow_r.contains(p)).unwrap_or(false);
+            if enabled && resp.hovered() {
+                ui.painter().rect_filled(r, 3.0, t.hover);
+                ui.painter().rect_stroke(r, 3.0, Stroke::new(1.0, mix(t.border, t.accent, 0.4)), egui::StrokeKind::Inside);
+                if menu {
+                    ui.painter().vline(arrow_r.left(), r.y_range().shrink(5.0), Stroke::new(1.0, t.border));
+                }
+            }
+            let fg = if enabled { t.text } else { t.weak.gamma_multiply(0.7) };
+            let ic = if enabled { super::prism::icon_color(&icons, color, &t) } else { fg };
+            ui.painter().text(r.left_center() + Vec2::new(11.0, 0.0), Align2::CENTER_CENTER, icon, FontId::proportional(15.0), ic);
+            ui.painter().text(r.left_center() + Vec2::new(24.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.0), fg);
+            if menu {
+                ui.painter().text(arrow_r.center(), Align2::CENTER_CENTER, ph::CARET_DOWN, FontId::proportional(11.0), fg);
+            }
+            let clicked = resp.clicked() && !over_arrow;
+            let arrow = if menu && resp.clicked() && over_arrow { Some(resp) } else { None };
+            (clicked, arrow)
+        };
+        let sep = |ui: &mut Ui| {
+            ui.add_space(3.0);
+            let (r, _) = ui.allocate_exact_size(Vec2::new(w, 1.0), Sense::hover());
+            ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, t.border));
+            ui.add_space(3.0);
+        };
+        let green = Color32::from_rgb(0x27, 0xae, 0x60);
+        let (go, menu) = tool(b, ph::PLAY, green, "启动", running.is_none(), true);
+        if go {
+            act = Some(PAct::Launch);
+        }
+        if let Some(m) = menu {
+            prism_menu = Some(("launch".into(), m.rect));
+        }
+        if tool(b, ph::X_SQUARE, t.danger, "终止", running.is_some(), false).0 {
+            act = Some(PAct::Kill);
+        }
+        sep(b);
+        if tool(b, ph::NOTE_PENCIL, Color32::from_rgb(0x8e, 0x5c, 0x2e), "编辑", true, false).0 {
+            act = Some(PAct::Edit);
+        }
+        if tool(b, ph::TAG, Color32::from_rgb(0x16, 0xa0, 0x85), "更改分组", true, false).0 {
+            act = Some(PAct::Group);
+        }
+        if tool(b, ph::FOLDER, Color32::from_rgb(0xc0, 0x8a, 0x3e), "文件夹", true, false).0 {
+            act = Some(PAct::Folder);
+        }
+        let (ex, menu) = tool(b, ph::EXPORT, Color32::from_rgb(0x27, 0xae, 0x60), "导出", true, true);
+        if ex {
+            act = Some(PAct::Export);
+        }
+        if let Some(m) = menu {
+            prism_menu = Some(("export".into(), m.rect));
+        }
+        if tool(b, ph::PUZZLE_PIECE, Color32::from_rgb(0x9b, 0x59, 0xb6), "模组", true, false).0 {
+            act = Some(PAct::Mods);
+        }
+        if tool(b, ph::ARROWS_CLOCKWISE, Color32::from_rgb(0x29, 0x80, 0xb9), "服务器同步", true, false).0 {
+            act = Some(PAct::Sync);
+        }
+        if tool(b, ph::TERMINAL_WINDOW, Color32::from_rgb(0x5d, 0x6d, 0x7e), "日志", true, false).0 {
+            act = Some(PAct::Logs);
+        }
+        if tool(b, ph::TRASH, t.danger, "删除", running.is_none(), false).0 {
+            act = Some(PAct::Delete);
+        }
+    });
+    app.home.prism_menu = prism_menu;
     if let Some(a) = act {
         prism_act(app, &i, a);
     }

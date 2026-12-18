@@ -20,7 +20,7 @@ import java.util.concurrent.TimeoutException;
  * (and through it to MCP clients) over a token-protected localhost socket.
  */
 public final class Agent {
-    static final String VERSION = "1.0";
+    static final String VERSION = "1.1";
     static final Charset UTF8 = Charset.forName("UTF-8");
 
     static Map<String, Object> config;
@@ -30,21 +30,33 @@ public final class Agent {
     static PrintStream log = System.out;
 
     public static void premain(String arg, Instrumentation inst) {
-        start(arg);
+        start(arg, inst);
     }
 
     public static void agentmain(String arg, Instrumentation inst) {
-        start(arg);
+        start(arg, inst);
     }
 
+    static volatile boolean mappingsLoaded;
+
     @SuppressWarnings("unchecked")
-    private static void start(final String arg) {
+    private static void start(final String arg, Instrumentation inst) {
         try {
             String text = arg == null || arg.isEmpty() ? "{}" : new String(Files.readAllBytes(new File(arg).toPath()), UTF8);
             config = (Map<String, Object>) Json.parse(text);
         } catch (Throwable t) {
             info("cannot read config " + arg + ": " + t);
             return;
+        }
+        if (str("hud") != null) {
+            // The HUD patches Gui.render as the game loads it, so it needs the
+            // class names now, before the game starts.
+            try {
+                loadMappings();
+                Hud.install(inst, str("hud"));
+            } catch (Throwable t) {
+                info("in-game features off: " + t);
+            }
         }
         Thread t = new Thread(new Runnable() {
             public void run() {
@@ -71,10 +83,7 @@ public final class Agent {
 
     private static void boot() {
         try {
-            long t0 = System.currentTimeMillis();
-            R.M = Mappings.load(str("mappings"));
-            info("mappings: " + (R.M.identity() ? "none (unobfuscated)" : R.M.byNamed.size() + " classes") + " in "
-                    + (System.currentTimeMillis() - t0) + " ms");
+            if (!mappingsLoaded) loadMappings();
             // Wait for the game to construct its Minecraft instance.
             while (true) {
                 Thread.sleep(500);
@@ -106,6 +115,14 @@ public final class Agent {
             info("failed to start: " + t);
             t.printStackTrace(log);
         }
+    }
+
+    private static void loadMappings() throws java.io.IOException {
+        long t0 = System.currentTimeMillis();
+        R.M = Mappings.load(str("mappings"));
+        mappingsLoaded = true;
+        info("mappings: " + (R.M.identity() ? "none (unobfuscated)" : R.M.byNamed.size() + " classes") + " in "
+                + (System.currentTimeMillis() - t0) + " ms");
     }
 
     private static void writeSession(int port) throws Exception {

@@ -74,6 +74,89 @@ pub struct AgentConfig {
     pub worlddl: bool,
     /// Version of the notice the player accepted.
     pub accepted: u32,
+    /// In-game features (HUD modules, zoom, fullbright, toggle sprint).
+    pub ingame: bool,
+    pub hud: HudConfig,
+}
+
+/// In-game HUD settings; written to `agent/hud.json`, which a running game
+/// re-reads within a second.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct HudConfig {
+    /// Show the HUD (right shift toggles it in game).
+    pub enabled: bool,
+    /// auto (follow the game's language) | en | zh
+    pub lang: String,
+    /// Text colour, 0xRRGGBB.
+    pub color: u32,
+    pub background: bool,
+    pub fullbright: bool,
+    pub toggle_sprint: bool,
+    pub toggle_sneak: bool,
+    pub zoom_factor: u32,
+    /// GLFW key codes.
+    pub key_zoom: i32,
+    pub key_hud: i32,
+    pub key_fullbright: i32,
+    pub modules: Vec<HudModule>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct HudModule {
+    pub id: String,
+    pub on: bool,
+    /// tl | tr | ml | mr | bl | br
+    pub pos: String,
+}
+
+/// Every HUD module, in drawing order, with its default state and place.
+pub const HUD_MODULES: &[(&str, bool, &str)] = &[
+    ("fps", true, "tl"),
+    ("cps", true, "tl"),
+    ("ping", false, "tl"),
+    ("keystrokes", true, "tl"),
+    ("coords", true, "tl"),
+    ("toggles", true, "tl"),
+    ("clock", false, "tl"),
+    ("server", false, "tl"),
+    ("speed", false, "tl"),
+    ("day", false, "tl"),
+    ("memory", false, "tl"),
+    ("effects", true, "ml"),
+    ("armor", true, "mr"),
+];
+
+impl Default for HudConfig {
+    fn default() -> Self {
+        HudConfig {
+            enabled: true,
+            lang: "auto".into(),
+            color: 0xFFFFFF,
+            background: true,
+            fullbright: false,
+            toggle_sprint: false,
+            toggle_sneak: false,
+            zoom_factor: 4,
+            key_zoom: 67,
+            key_hud: 344,
+            key_fullbright: 71,
+            modules: HUD_MODULES.iter().map(|(id, on, pos)| HudModule { id: id.to_string(), on: *on, pos: pos.to_string() }).collect(),
+        }
+    }
+}
+
+impl HudConfig {
+    /// Modules in the saved order, followed by any added in a later version.
+    pub fn modules(&self) -> Vec<HudModule> {
+        let mut out: Vec<HudModule> = self.modules.iter().filter(|m| HUD_MODULES.iter().any(|(id, ..)| *id == m.id)).cloned().collect();
+        for (id, on, pos) in HUD_MODULES {
+            if !out.iter().any(|m| m.id == *id) {
+                out.push(HudModule { id: id.to_string(), on: *on, pos: pos.to_string() });
+            }
+        }
+        out
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

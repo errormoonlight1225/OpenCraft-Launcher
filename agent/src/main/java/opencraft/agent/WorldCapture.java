@@ -142,7 +142,7 @@ final class WorldCapture {
         startedAt = System.currentTimeMillis();
         active = true;
         status = "capturing";
-        Game.toast("地图下载已开始：走到想保存的区域，打开过的箱子会连同物品一起保存。按 F9 停止并保存。");
+        Game.toast(Hud.t("World download started: walk to the areas you want to keep; opened chests are saved with their items. Press F9 to stop and save.", "地图下载已开始：走到想保存的区域，打开过的箱子会连同物品一起保存。按 F9 停止并保存。"));
     }
 
     static void stop() {
@@ -174,7 +174,7 @@ final class WorldCapture {
                     Agent.later(new Runnable() {
                         public void run() {
                             try {
-                                Game.toast("地图已保存为单人存档「" + lastSave + "」。");
+                                Game.toast(Hud.t("World saved as the singleplayer world \"" + lastSave + "\".", "地图已保存为单人存档「" + lastSave + "」。"));
                             } catch (Throwable ignored) {
                             }
                         }
@@ -201,7 +201,7 @@ final class WorldCapture {
                     else if (R.get(Agent.mc, "player") != null) start("");
                 } catch (Throwable t) {
                     try {
-                        Game.toast("地图下载：" + t.getMessage());
+                        Game.toast(Hud.t("World download: ", "地图下载：") + t.getMessage());
                     } catch (Throwable ignored) {
                     }
                 }
@@ -222,8 +222,9 @@ final class WorldCapture {
                 Object p = R.get(Agent.mc, "player");
                 int n = 0;
                 for (Map<Long, byte[]> m : chunks.values()) n += m.size();
-                if (p != null) R.call(p, "displayClientMessage", Game.component("地图下载中：" + n + " 个区块，"
-                        + containers.size() + " 个容器 · F9 停止并保存"), true);
+                if (p != null) R.call(p, "displayClientMessage", Game.component(Hud.t("Downloading world: " + n + " chunks, "
+                        + containers.size() + " containers · F9 to stop and save", "地图下载中：" + n + " 个区块，"
+                        + containers.size() + " 个容器 · F9 停止并保存")), true);
             }
         } catch (Throwable t) {
             status = "error: " + t;

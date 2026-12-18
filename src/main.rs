@@ -7,7 +7,7 @@
 /// test in `core` keeps the two in step. The release workflow reads it here.
 macro_rules! ocl_version {
     () => {
-        "1.0.0.3"
+        "1.1.0.0-beta"
     };
 }
 

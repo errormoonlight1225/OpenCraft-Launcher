@@ -93,6 +93,7 @@ section { padding: 88px 0; }
 .grid article:hover { border-color: #bfe9d1; transform: translateY(-2px); box-shadow: 0 14px 30px -18px rgba(15, 60, 35, .35); }
 .grid h3 { font-size: 17px; margin: 12px 0 6px; }
 .grid p { margin: 0; color: var(--ink-2); font-size: 14.5px; }
+.grid article.wide { grid-column: 1 / -1; background: linear-gradient(135deg, #f3fdf7, #fff 60%); }
 .ic { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; font-size: 20px; background: linear-gradient(135deg, #e5fbef, #c9f4dc); }
 
 .split { display: grid; grid-template-columns: 1fr 1.1fr; gap: 48px; align-items: center; margin-top: 72px; }

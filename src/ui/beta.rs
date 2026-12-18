@@ -46,6 +46,8 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             });
         });
 
+        ingame_section(ui, &t);
+
         agent_section(ui, &t, st);
 
         section(ui, &t, "服务器地图下载：使用前请注意", |ui| {
@@ -213,6 +215,158 @@ fn agent_section(ui: &mut Ui, t: &super::theme::Theme, st: &mut State) {
         if ui.small_button("重新查看使用须知").clicked() {
             config::update(|c| c.agent.accepted = 0);
             st.agent_agreed = false;
+        }
+    });
+}
+
+/// (id, 中文, English) for the HUD modules.
+const MODULE_NAMES: &[(&str, &str, &str)] = &[
+    ("fps", "帧率", "FPS"),
+    ("cps", "每秒点击", "CPS"),
+    ("ping", "延迟", "Ping"),
+    ("keystrokes", "按键显示", "Keystrokes"),
+    ("coords", "坐标与朝向", "Coordinates"),
+    ("toggles", "状态提示", "Toggle status"),
+    ("clock", "时钟", "Clock"),
+    ("server", "服务器地址", "Server address"),
+    ("speed", "移动速度", "Speed"),
+    ("day", "游戏天数", "Day counter"),
+    ("memory", "内存", "Memory"),
+    ("effects", "药水效果", "Potion effects"),
+    ("armor", "装备耐久", "Armor status"),
+];
+
+const POSITIONS: &[(&str, &str)] = &[("tl", "左上"), ("tr", "右上"), ("ml", "左中"), ("mr", "右中"), ("bl", "左下"), ("br", "右下")];
+
+/// GLFW key codes offered for the hotkeys.
+fn key_choices() -> Vec<(i32, String)> {
+    let mut v: Vec<(i32, String)> = (b'A'..=b'Z').map(|c| (c as i32, (c as char).to_string())).collect();
+    v.extend((0..10).map(|n| (48 + n, n.to_string())));
+    v.extend((1..=12).map(|n| (289 + n, format!("F{n}"))));
+    v.extend([(344, "右 Shift".to_string()), (340, "左 Shift".into()), (345, "右 Ctrl".into()), (342, "左 Alt".into()), (346, "右 Alt".into()), (258, "Tab".into()), (280, "Caps Lock".into()), (96, "`".into())]);
+    v
+}
+
+fn key_name(code: i32) -> String {
+    key_choices().into_iter().find(|(c, _)| *c == code).map(|(_, n)| n).unwrap_or_else(|| format!("#{code}"))
+}
+
+fn key_combo(ui: &mut Ui, id: &str, code: &mut i32) -> bool {
+    let mut changed = false;
+    egui::ComboBox::from_id_salt(id).selected_text(key_name(*code)).width(90.0).height(320.0).show_ui(ui, |ui| {
+        for (c, n) in key_choices() {
+            changed |= ui.selectable_value(code, c, n).changed();
+        }
+    });
+    changed
+}
+
+fn save_hud(h: config::HudConfig) {
+    config::update(|c| c.agent.hud = h);
+    if let Err(e) = agent::write_hud() {
+        log::warn!("hud.json: {e}");
+    }
+}
+
+/// 游戏内功能: HUD modules and tools in the style of PvP clients, in English and Chinese.
+fn ingame_section(ui: &mut Ui, t: &super::theme::Theme) {
+    let cfg = config::get().agent;
+    section(ui, t, "游戏内功能 · In-game features", |ui| {
+        ui.label(weak(t, "类似 Lunar Client 的游戏内 HUD 和小工具，由启动器注入，不需要 Fabric / Forge。支持原版 1.14.4 到最新版。游戏内文字有中文和英文（默认跟随游戏语言）。"));
+        ui.label(weak(t, "In-game HUD and tools like Lunar Client, injected by the launcher with no mod loader. Vanilla 1.14.4 and later; English and Chinese."));
+        ui.add_space(6.0);
+        let mut on = cfg.ingame;
+        if ui.checkbox(&mut on, RichText::new("启用游戏内功能 / Enable").strong()).changed() {
+            config::update(|c| c.agent.ingame = on);
+            if on {
+                let _ = agent::write_hud();
+            }
+        }
+        ui.label(weak(t, "      开关在下次启动游戏时生效；下面的设置在游戏运行时约 1 秒内生效。"));
+        if !on {
+            return;
+        }
+        let mut h = cfg.hud.clone();
+        h.modules = h.modules();
+        let before = h.clone();
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut h.enabled, "显示 HUD / Show HUD");
+            ui.add_space(12.0);
+            ui.label("语言 Language");
+            let lang = match h.lang.as_str() {
+                "en" => "English",
+                "zh" => "中文",
+                _ => "跟随游戏 / Auto",
+            };
+            egui::ComboBox::from_id_salt("hud-lang").selected_text(lang).show_ui(ui, |ui| {
+                ui.selectable_value(&mut h.lang, "auto".to_string(), "跟随游戏 / Auto");
+                ui.selectable_value(&mut h.lang, "en".to_string(), "English");
+                ui.selectable_value(&mut h.lang, "zh".to_string(), "中文");
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.label("文字颜色 Text colour");
+            let mut rgb = [(h.color >> 16) as u8, (h.color >> 8) as u8, h.color as u8];
+            if ui.color_edit_button_srgb(&mut rgb).changed() {
+                h.color = (rgb[0] as u32) << 16 | (rgb[1] as u32) << 8 | rgb[2] as u32;
+            }
+            ui.add_space(12.0);
+            ui.checkbox(&mut h.background, "半透明背景 / Background");
+        });
+
+        ui.add_space(8.0);
+        ui.label(RichText::new("HUD 模块 / Modules").strong());
+        egui::Grid::new("hud-mods").num_columns(4).spacing([12.0, 4.0]).show(ui, |ui| {
+            let n = h.modules.len();
+            for i in 0..n {
+                let id = h.modules[i].id.clone();
+                let (cn, en) = MODULE_NAMES.iter().find(|(m, ..)| *m == id).map(|(_, c, e)| (*c, *e)).unwrap_or((id.as_str(), id.as_str()));
+                ui.checkbox(&mut h.modules[i].on, format!("{cn} / {en}"));
+                let pos = POSITIONS.iter().find(|(p, _)| *p == h.modules[i].pos).map(|(_, n)| *n).unwrap_or("左上");
+                egui::ComboBox::from_id_salt(format!("hud-pos-{id}")).selected_text(pos).width(70.0).show_ui(ui, |ui| {
+                    for (p, name) in POSITIONS {
+                        ui.selectable_value(&mut h.modules[i].pos, p.to_string(), *name);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(i > 0, egui::Button::new(ph::ARROW_UP).small()).on_hover_text("上移（同一位置内的顺序）").clicked() {
+                        h.modules.swap(i, i - 1);
+                    }
+                    if ui.add_enabled(i + 1 < n, egui::Button::new(ph::ARROW_DOWN).small()).on_hover_text("下移").clicked() {
+                        h.modules.swap(i, i + 1);
+                    }
+                });
+                ui.end_row();
+            }
+        });
+
+        ui.add_space(8.0);
+        ui.label(RichText::new("小工具 / Tools").strong());
+        ui.horizontal(|ui| {
+            ui.label("缩放 Zoom：按住");
+            key_combo(ui, "hud-key-zoom", &mut h.key_zoom);
+            ui.label("倍数");
+            ui.add(egui::Slider::new(&mut h.zoom_factor, 2..=10).suffix("×"));
+        });
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut h.fullbright, "夜视（高亮度）Fullbright");
+            ui.label(weak(t, "游戏内切换"));
+            key_combo(ui, "hud-key-fb", &mut h.key_fullbright);
+        });
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut h.toggle_sprint, "切换疾跑 Toggle sprint");
+            ui.add_space(8.0);
+            ui.checkbox(&mut h.toggle_sneak, "切换潜行 Toggle sneak");
+            ui.label(weak(t, "（按一次疾跑/潜行键开启，再按一次关闭）"));
+        });
+        ui.horizontal(|ui| {
+            ui.label("显示/隐藏 HUD Show/hide");
+            key_combo(ui, "hud-key-hud", &mut h.key_hud);
+        });
+        ui.label(weak(t, "快捷键只在没有打开菜单或聊天框时生效。夜视在打开菜单时会暂时恢复原亮度，所以不会写进游戏设置。部分服务器不允许夜视、缩放等功能，请遵守服务器规则。"));
+        if h != before {
+            save_hud(h);
         }
     });
 }

@@ -33,7 +33,8 @@ final class Hud {
 
     // ------------------------------------------------------------------ config
 
-    static final String[] MODULES = {"fps", "cps", "ping", "keystrokes", "coords", "toggles", "clock", "server", "speed", "day", "memory", "effects", "armor"};
+    static final String[] MODULES = {"fps", "cps", "ping", "keystrokes", "coords", "toggles", "clock", "server", "speed", "day", "memory",
+            "reach", "combo", "saturation", "items", "packs", "waypoints", "effects", "armor", "target", "compass"};
 
     static final class Mod {
         final String id;
@@ -59,13 +60,19 @@ final class Hud {
         int keyZoom = 67;        // C
         int keyHud = 344;        // right shift
         int keyFullbright = 71;  // G
+        int keyFreelook = 342;   // left alt
+        int keyWaypoint = 66;    // B
+        boolean freelook = true;
+        boolean zoomScroll = true;
+        String time = "off";     // off | day | noon | sunset | night | midnight
+        String weather = "off";  // off | clear | rain | thunder
         List<Mod> mods = new ArrayList<Mod>();
 
         Cfg() {
             for (String id : MODULES) {
                 boolean on = "fps".equals(id) || "cps".equals(id) || "keystrokes".equals(id) || "coords".equals(id)
                         || "toggles".equals(id) || "effects".equals(id) || "armor".equals(id);
-                String pos = "effects".equals(id) ? "ml" : "armor".equals(id) ? "mr" : "tl";
+                String pos = "effects".equals(id) ? "ml" : "armor".equals(id) || "target".equals(id) ? "mr" : "compass".equals(id) ? "tc" : "tl";
                 mods.add(new Mod(id, on, pos));
             }
         }
@@ -97,6 +104,12 @@ final class Hud {
                 c.keyZoom = num(m, "keyZoom", c.keyZoom);
                 c.keyHud = num(m, "keyHud", c.keyHud);
                 c.keyFullbright = num(m, "keyFullbright", c.keyFullbright);
+                c.keyFreelook = num(m, "keyFreelook", c.keyFreelook);
+                c.keyWaypoint = num(m, "keyWaypoint", c.keyWaypoint);
+                c.freelook = bool(m, "freelook", c.freelook);
+                c.zoomScroll = bool(m, "zoomScroll", c.zoomScroll);
+                if (m.get("time") instanceof String) c.time = (String) m.get("time");
+                if (m.get("weather") instanceof String) c.weather = (String) m.get("weather");
                 Object mods = m.get("modules");
                 if (mods instanceof List) {
                     List<Mod> l = new ArrayList<Mod>();
@@ -134,53 +147,25 @@ final class Hud {
         cfgPath = path;
         reload();
         fullbrightOn = cfg.fullbright;
-        String gui = "net.minecraft.client.gui.Gui";
-        final String internal = R.M.cls(gui).replace('.', '/');
-        final List<Patch.Target> targets = new ArrayList<Patch.Target>();
-        if (R.M.identity()) {
-            targets.add(new Patch.Target("render", null));
-        } else {
-            Mappings.Cls c = R.M.byNamed.get(gui);
-            List<Mappings.Method> ms = c == null ? null : c.methods.get("render");
-            if (ms == null) {
-                Agent.info("HUD: Gui.render is not in the mappings; in-game features are off");
-                return;
-            }
-            for (Mappings.Method m : ms) {
-                StringBuilder d = new StringBuilder("(");
-                for (String p : m.params) d.append(desc(p));
-                targets.add(new Patch.Target(m.obf, d.append(')').toString()));
-            }
-        }
-        System.getProperties().put(KEY, new BiConsumer<Object, Object>() {
+        if (!hook(inst, "net.minecraft.client.gui.Gui", "render", KEY, new BiConsumer<Object, Object>() {
             public void accept(Object g, Object arg) {
                 frame(arg);
             }
-
-            @Override
-            public String toString() {
-                return "OpenCraft HUD";
+        })) return;
+        // Before the world is drawn: freelook camera, client-side time and weather.
+        hook(inst, "net.minecraft.client.renderer.GameRenderer", "renderLevel", KEY + ".world", new BiConsumer<Object, Object>() {
+            public void accept(Object g, Object arg) {
+                Extras.beforeWorld();
             }
         });
-        inst.addTransformer(new ClassFileTransformer() {
-            public byte[] transform(ClassLoader loader, String name, Class<?> redefining, ProtectionDomain pd, byte[] bytes) {
-                if (!internal.equals(name)) return null;
-                try {
-                    byte[] out = Patch.inject(bytes, KEY, targets);
-                    Agent.info(out == null ? "HUD: no render method matched in " + name : "HUD: hooked " + name + " (" + targets.size() + " method)");
-                    return out;
-                } catch (Throwable t) {
-                    Agent.info("HUD: cannot patch " + name + ": " + t);
-                    return null;
-                }
-            }
-        });
+        Extras.init(new File(path).getParentFile());
         Thread w = new Thread(new Runnable() {
             public void run() {
                 while (true) {
                     try {
                         Thread.sleep(1000);
                         reload();
+                        Extras.reload();
                     } catch (InterruptedException e) {
                         return;
                     } catch (Throwable ignored) {
@@ -190,6 +175,42 @@ final class Hud {
         }, "OpenCraft HUD config");
         w.setDaemon(true);
         w.start();
+    }
+
+    /** Calls `hook` at the start of every method `method` of class `named` once the game loads it. */
+    private static boolean hook(Instrumentation inst, String named, String method, final String key, final BiConsumer<Object, Object> hook) {
+        final String internal = R.M.cls(named).replace('.', '/');
+        final List<Patch.Target> targets = new ArrayList<Patch.Target>();
+        if (R.M.identity()) {
+            targets.add(new Patch.Target(method, null));
+        } else {
+            Mappings.Cls c = R.M.byNamed.get(named);
+            List<Mappings.Method> ms = c == null ? null : c.methods.get(method);
+            if (ms == null) {
+                Agent.info("HUD: " + named + "." + method + " is not in the mappings");
+                return false;
+            }
+            for (Mappings.Method m : ms) {
+                StringBuilder d = new StringBuilder("(");
+                for (String p : m.params) d.append(desc(p));
+                targets.add(new Patch.Target(m.obf, d.append(')').toString()));
+            }
+        }
+        System.getProperties().put(key, hook);
+        inst.addTransformer(new ClassFileTransformer() {
+            public byte[] transform(ClassLoader loader, String name, Class<?> redefining, ProtectionDomain pd, byte[] bytes) {
+                if (!internal.equals(name)) return null;
+                try {
+                    byte[] out = Patch.inject(bytes, key, targets);
+                    Agent.info(out == null ? "HUD: no " + method + " method matched in " + name : "HUD: hooked " + name + "." + method);
+                    return out;
+                } catch (Throwable t) {
+                    Agent.info("HUD: cannot patch " + name + ": " + t);
+                    return null;
+                }
+            }
+        });
+        return true;
     }
 
     private static String desc(String t) {
@@ -273,7 +294,9 @@ final class Hud {
         updateLang(opts);
         Object screen = R.get(mc, "screen");
         Object player = R.get(mc, "player");
+        Extras.afterWorld(player);
         input(mc, opts, screen, player, c, now);
+        Extras.input(mc, opts, screen, player, c, now, c.enabled && screen == null && player != null);
         if (!c.enabled || !visible || player == null) return;
         if (R.b(R.tryGet(opts, "hideGui")) || debugShown(mc, opts)) return;
         if (!Draw.begin(mc, arg)) return;
@@ -309,7 +332,7 @@ final class Hud {
     private static Boolean savedSmooth;
     private static Method glfwKey, glfwMouse;
 
-    private static boolean glfw(boolean mouse, int code) {
+    static boolean glfw(boolean mouse, int code) {
         try {
             if (handle == 0 || code < 0) return false;
             if (glfwKey == null) {
@@ -325,7 +348,7 @@ final class Hud {
     }
 
     /** Pressed this frame (and not the last one). */
-    private static boolean pressed(int code) {
+    static boolean pressed(int code) {
         boolean down = glfw(false, code);
         Boolean before = prevKeys.put(code, down);
         return down && (before == null || !before);
@@ -355,6 +378,7 @@ final class Hud {
 
         // clicks per second
         boolean l = free && glfw(true, 0), r = free && glfw(true, 1);
+        if (l && !prevLeft) Extras.leftClick(mc, player, now);
         if (l && !prevLeft) leftClicks.add(now);
         if (r && !prevRight) rightClicks.add(now);
         prevLeft = l;
@@ -391,12 +415,12 @@ final class Hud {
 
         // zoom while the key is held
         boolean zoom = c.enabled && free && glfw(false, c.keyZoom);
-        zoom(opts, zoom, c.zoomFactor);
+        zoom(opts, zoom, c.zoomFactor, player, c.zoomScroll);
         // fullbright; restored whenever a menu is open so the real value is what gets saved
         gamma(opts, c.enabled && fullbrightOn && screen == null);
     }
 
-    private static String onOff(boolean on) {
+    static String onOff(boolean on) {
         return on ? t("ON", "开") : t("OFF", "关");
     }
 
@@ -420,20 +444,42 @@ final class Hud {
         else R.set(opts, name, v);
     }
 
-    private static void zoom(Object opts, boolean on, int factor) {
+    private static double zoomLevel;
+    private static int zoomSlot = -1;
+
+    private static void zoom(Object opts, boolean on, int factor, Object player, boolean scroll) {
         if (on && savedFov == null) {
             savedFov = optGet(opts, "fov");
             Object sm = R.tryGet(opts, "smoothCamera");
             savedSmooth = sm instanceof Boolean ? (Boolean) sm : null;
-            double f = ((Number) savedFov).doubleValue() / factor;
-            optSet(opts, "fov", savedFov instanceof Integer ? (Object) Math.max(1, (int) Math.round(f)) : (Object) f);
             if (savedSmooth != null) R.set(opts, "smoothCamera", true);
+            zoomLevel = factor;
+            zoomSlot = player == null ? -1 : Game.selectedSlot(Game.inventoryOf(player));
         } else if (!on && savedFov != null) {
             optSet(opts, "fov", savedFov);
             if (savedSmooth != null) R.set(opts, "smoothCamera", savedSmooth);
             savedFov = null;
             savedSmooth = null;
+            zoomSlot = -1;
+            return;
         }
+        if (!on) return;
+        // The mouse wheel changes the zoom instead of the hotbar slot.
+        if (scroll && player != null && zoomSlot >= 0) {
+            Object inv = Game.inventoryOf(player);
+            int now = Game.selectedSlot(inv);
+            if (now != zoomSlot) {
+                int d = now - zoomSlot;
+                if (d > 4) d -= 9;
+                if (d < -4) d += 9;
+                zoomLevel = Math.max(1.5, Math.min(50, zoomLevel * Math.pow(1.25, -d)));
+                if (R.tryCall(inv, "setSelectedSlot", zoomSlot) == R.MISSING) R.set(inv, "selected", zoomSlot);
+                Object gui = Agent.mc == null ? null : R.tryGet(Agent.mc, "gui");
+                if (gui != null && gui != R.MISSING) R.set(gui, "toolHighlightTimer", 0); // no item name popup
+            }
+        }
+        double f = ((Number) savedFov).doubleValue() / zoomLevel;
+        optSet(opts, "fov", savedFov instanceof Integer ? (Object) Math.max(1, (int) Math.round(f)) : (Object) f);
     }
 
     private static void gamma(Object opts, boolean on) {
@@ -523,6 +569,14 @@ final class Hud {
             l.add(b);
         }
         int W = Draw.screenW(), H = Draw.screenH();
+        List<Block> centre = at.get("tc");
+        if (centre != null) {
+            int y = MARGIN;
+            for (Block b : centre) {
+                b.draw((W - b.w) / 2, y, false);
+                y += b.h + GAP;
+            }
+        }
         for (char side : new char[] {'l', 'r'}) {
             boolean right = side == 'r';
             List<Block> top = at.get("t" + side), mid = at.get("m" + side), bottom = at.get("b" + side);
@@ -568,7 +622,7 @@ final class Hud {
         return y - GAP;
     }
 
-    private static Block one(String s, int color) {
+    static Block one(String s, int color) {
         List<Line> l = new ArrayList<Line>(1);
         l.add(new Line(s, color, null));
         return new Text(l);
@@ -630,7 +684,7 @@ final class Hud {
         }
         if ("effects".equals(id)) return effects(player, color);
         if ("armor".equals(id)) return armor(player, color);
-        return null;
+        return Extras.build(id, mc, player, color, now);
     }
 
     private static Block coords(Object mc, Object player, int color) {

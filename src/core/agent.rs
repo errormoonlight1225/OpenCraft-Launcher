@@ -87,6 +87,34 @@ pub fn enabled() -> bool {
     c.mcp || c.worlddl || c.ingame
 }
 
+/// A waypoint saved in game (B by default); the launcher can rename and delete them.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct Waypoint {
+    pub name: String,
+    /// "server:<address>" or "world:<singleplayer world>"
+    pub world: String,
+    pub dim: String,
+    pub x: i64,
+    pub y: i64,
+    pub z: i64,
+}
+
+pub fn waypoints_path() -> PathBuf {
+    dir().join("waypoints.json")
+}
+
+pub fn waypoints() -> Vec<Waypoint> {
+    std::fs::read(waypoints_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+pub fn save_waypoints(w: &[Waypoint]) -> Result<()> {
+    let path = waypoints_path();
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(w)?)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
 pub fn hud_path() -> PathBuf {
     dir().join("hud.json")
 }
@@ -106,6 +134,12 @@ pub fn write_hud() -> Result<()> {
         "keyZoom": h.key_zoom,
         "keyHud": h.key_hud,
         "keyFullbright": h.key_fullbright,
+        "keyFreelook": h.key_freelook,
+        "keyWaypoint": h.key_waypoint,
+        "freelook": h.freelook,
+        "zoomScroll": h.zoom_scroll,
+        "time": h.time,
+        "weather": h.weather,
         "modules": h.modules().iter().map(|m| json!({"id": m.id, "on": m.on, "pos": m.pos})).collect::<Vec<_>>(),
     });
     let path = hud_path();

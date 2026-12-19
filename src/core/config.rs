@@ -99,6 +99,16 @@ pub struct HudConfig {
     pub key_zoom: i32,
     pub key_hud: i32,
     pub key_fullbright: i32,
+    pub key_freelook: i32,
+    pub key_waypoint: i32,
+    /// Hold the key to look around without turning.
+    pub freelook: bool,
+    /// The mouse wheel changes the zoom while zooming.
+    pub zoom_scroll: bool,
+    /// Client-side time: off | day | noon | sunset | night | midnight
+    pub time: String,
+    /// Client-side weather: off | clear | rain | thunder
+    pub weather: String,
     pub modules: Vec<HudModule>,
 }
 
@@ -106,7 +116,7 @@ pub struct HudConfig {
 pub struct HudModule {
     pub id: String,
     pub on: bool,
-    /// tl | tr | ml | mr | bl | br
+    /// tl | tr | ml | mr | bl | br | tc
     pub pos: String,
 }
 
@@ -123,8 +133,16 @@ pub const HUD_MODULES: &[(&str, bool, &str)] = &[
     ("speed", false, "tl"),
     ("day", false, "tl"),
     ("memory", false, "tl"),
+    ("reach", false, "tl"),
+    ("combo", false, "tl"),
+    ("saturation", false, "tl"),
+    ("items", false, "tl"),
+    ("packs", false, "tl"),
+    ("waypoints", true, "tl"),
     ("effects", true, "ml"),
     ("armor", true, "mr"),
+    ("target", false, "mr"),
+    ("compass", false, "tc"),
 ];
 
 impl Default for HudConfig {
@@ -141,6 +159,12 @@ impl Default for HudConfig {
             key_zoom: 67,
             key_hud: 344,
             key_fullbright: 71,
+            key_freelook: 342,
+            key_waypoint: 66,
+            freelook: true,
+            zoom_scroll: true,
+            time: "off".into(),
+            weather: "off".into(),
             modules: HUD_MODULES.iter().map(|(id, on, pos)| HudModule { id: id.to_string(), on: *on, pos: pos.to_string() }).collect(),
         }
     }

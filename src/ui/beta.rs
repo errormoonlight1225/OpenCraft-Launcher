@@ -232,18 +232,26 @@ const MODULE_NAMES: &[(&str, &str, &str)] = &[
     ("speed", "移动速度", "Speed"),
     ("day", "游戏天数", "Day counter"),
     ("memory", "内存", "Memory"),
+    ("reach", "攻击距离", "Reach"),
+    ("combo", "连击数", "Combo"),
+    ("saturation", "饱和度", "Saturation"),
+    ("items", "物品计数（弓箭）", "Item counter"),
+    ("packs", "当前资源包", "Pack display"),
+    ("waypoints", "路径点", "Waypoints"),
     ("effects", "药水效果", "Potion effects"),
     ("armor", "装备耐久", "Armor status"),
+    ("target", "目标血量", "Target HUD"),
+    ("compass", "指南针条", "Compass"),
 ];
 
-const POSITIONS: &[(&str, &str)] = &[("tl", "左上"), ("tr", "右上"), ("ml", "左中"), ("mr", "右中"), ("bl", "左下"), ("br", "右下")];
+const POSITIONS: &[(&str, &str)] = &[("tl", "左上"), ("tr", "右上"), ("ml", "左中"), ("mr", "右中"), ("bl", "左下"), ("br", "右下"), ("tc", "顶部居中")];
 
 /// GLFW key codes offered for the hotkeys.
 fn key_choices() -> Vec<(i32, String)> {
     let mut v: Vec<(i32, String)> = (b'A'..=b'Z').map(|c| (c as i32, (c as char).to_string())).collect();
     v.extend((0..10).map(|n| (48 + n, n.to_string())));
     v.extend((1..=12).map(|n| (289 + n, format!("F{n}"))));
-    v.extend([(344, "右 Shift".to_string()), (340, "左 Shift".into()), (345, "右 Ctrl".into()), (342, "左 Alt".into()), (346, "右 Alt".into()), (258, "Tab".into()), (280, "Caps Lock".into()), (96, "`".into())]);
+    v.extend([(344, "右 Shift".to_string()), (340, "左 Shift".into()), (345, "右 Ctrl".into()), (342, "左 Alt".into()), (346, "右 Alt".into()), (258, "Tab".into()), (280, "Caps Lock".into()), (96, "`".into()), (-1, "不使用".into())]);
     v
 }
 
@@ -364,11 +372,75 @@ fn ingame_section(ui: &mut Ui, t: &super::theme::Theme) {
             ui.label("显示/隐藏 HUD Show/hide");
             key_combo(ui, "hud-key-hud", &mut h.key_hud);
         });
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut h.freelook, "自由视角 Freelook：按住");
+            key_combo(ui, "hud-key-fl", &mut h.key_freelook);
+            ui.label(weak(t, "（环顾四周，移动方向不变）"));
+        });
+        ui.checkbox(&mut h.zoom_scroll, "缩放时用滚轮调倍数 / Scroll to zoom");
+        ui.horizontal(|ui| {
+            ui.label("时间 Time");
+            let times = [("off", "不改 / Off"), ("day", "早晨 / Morning"), ("noon", "正午 / Noon"), ("sunset", "黄昏 / Sunset"), ("night", "夜晚 / Night"), ("midnight", "午夜 / Midnight")];
+            let cur = times.iter().find(|(k, _)| *k == h.time).map(|(_, n)| *n).unwrap_or("不改 / Off");
+            egui::ComboBox::from_id_salt("hud-time").selected_text(cur).show_ui(ui, |ui| {
+                for (k, n) in times {
+                    ui.selectable_value(&mut h.time, k.to_string(), n);
+                }
+            });
+            ui.add_space(8.0);
+            ui.label("天气 Weather");
+            let ws = [("off", "不改 / Off"), ("clear", "晴天 / Clear"), ("rain", "下雨 / Rain"), ("thunder", "雷雨 / Thunder")];
+            let cur = ws.iter().find(|(k, _)| *k == h.weather).map(|(_, n)| *n).unwrap_or("不改 / Off");
+            egui::ComboBox::from_id_salt("hud-weather").selected_text(cur).show_ui(ui, |ui| {
+                for (k, n) in ws {
+                    ui.selectable_value(&mut h.weather, k.to_string(), n);
+                }
+            });
+            ui.label(weak(t, "（只改你自己看到的）"));
+        });
+        ui.horizontal(|ui| {
+            ui.label("添加路径点 Add waypoint");
+            key_combo(ui, "hud-key-wp", &mut h.key_waypoint);
+            ui.label(weak(t, "（在当前位置添加，HUD 会显示方向和距离）"));
+        });
+        waypoint_list(ui, t);
         ui.label(weak(t, "快捷键只在没有打开菜单或聊天框时生效。夜视在打开菜单时会暂时恢复原亮度，所以不会写进游戏设置。部分服务器不允许夜视、缩放等功能，请遵守服务器规则。"));
         if h != before {
             save_hud(h);
         }
     });
+}
+
+fn waypoint_list(ui: &mut Ui, t: &super::theme::Theme) {
+    let mut list = super::cache::get("waypoints", agent::waypoints);
+    if list.is_empty() {
+        return;
+    }
+    let before = list.clone();
+    egui::CollapsingHeader::new(format!("路径点 / Waypoints（{}）", list.len())).id_salt("hud-wps").show(ui, |ui| {
+        let mut remove = None;
+        egui::Grid::new("hud-wp-grid").num_columns(4).spacing([10.0, 4.0]).show(ui, |ui| {
+            for (i, w) in list.iter_mut().enumerate() {
+                ui.add(egui::TextEdit::singleline(&mut w.name).desired_width(140.0));
+                let world = w.world.strip_prefix("server:").map(|s| format!("服务器 {s}")).or_else(|| w.world.strip_prefix("world:").map(|s| format!("存档 {s}"))).unwrap_or_else(|| w.world.clone());
+                ui.label(weak(t, format!("{world} · {}", w.dim.trim_start_matches("minecraft:"))));
+                ui.label(format!("{}, {}, {}", w.x, w.y, w.z));
+                if ui.small_button(ph::TRASH).on_hover_text("删除").clicked() {
+                    remove = Some(i);
+                }
+                ui.end_row();
+            }
+        });
+        if let Some(i) = remove {
+            list.remove(i);
+        }
+    });
+    if list != before {
+        if let Err(e) = agent::save_waypoints(&list) {
+            crate::core::toast(format!("保存路径点失败：{e}"), ToastKind::Error);
+        }
+        super::cache::invalidate();
+    }
 }
 
 fn ago(ms: u64) -> String {

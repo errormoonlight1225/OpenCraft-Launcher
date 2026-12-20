@@ -195,6 +195,6 @@ docs/            文档和协议
 
 Open Craft Launcher 不是 Minecraft 官方产品，与 Mojang、Microsoft 无关。界面布局参考了 PCL、HMCL、Prism Launcher、BakaXL 的交互方式，没有使用它们的代码、图片或商标。
 
-### 傻子Claude你就继续封你的用户吧,我直接转GPT去了
+- 傻子Claude你就继续封你的用户吧,我直接转GPT去了
 
 [MIT License](LICENSE)

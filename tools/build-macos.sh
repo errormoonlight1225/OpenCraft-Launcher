@@ -5,10 +5,23 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-MACOSX_DEPLOYMENT_TARGET=10.12 cargo build --locked --release --target x86_64-apple-darwin
-MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --locked --release --target aarch64-apple-darwin
-
 VERSION=$(grep -A3 'macro_rules! ocl_version' src/main.rs | grep -oE '"[^"]+"' | tr -d '"')
+# Beta builds prioritize iteration speed. Avoid whole-graph ThinLTO for both
+# slices, retaining optimized release code and the stable channel's profile.
+if [[ "$VERSION" == *-beta* ]]; then
+  export CARGO_PROFILE_RELEASE_LTO=false
+fi
+
+for target in x86_64-apple-darwin aarch64-apple-darwin; do
+  deployment=11.0
+  if [[ "$target" == x86_64-* ]]; then deployment=10.12; fi
+  echo "::group::Build $target (macOS $deployment)"
+  start=$SECONDS
+  MACOSX_DEPLOYMENT_TARGET="$deployment" cargo build --locked --release --target "$target"
+  echo "::endgroup::"
+  echo "$target built in $((SECONDS-start))s"
+done
+
 APP="dist/Open Craft Launcher.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"

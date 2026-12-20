@@ -324,6 +324,11 @@ final class Extras {
 
     private static final String[] ARROWS = {"↑", "↗", "→", "↘", "↓", "↙", "←", "↖"};
 
+    static String arrow(double dx, double dz, float yaw) {
+        float to = (float) Math.toDegrees(Math.atan2(-dx, dz));
+        return ARROWS[((int) Math.round(wrap(to - yaw) / 45.0) + 8) % 8];
+    }
+
     private static float wrap(float d) {
         d %= 360;
         if (d >= 180) d -= 360;
@@ -448,9 +453,7 @@ final class Extras {
             Object[] o = near.get(i);
             Wp w = (Wp) o[0];
             double dx = (Double) o[2], dz = (Double) o[3];
-            float to = (float) Math.toDegrees(Math.atan2(-dx, dz));
-            int idx = ((int) Math.round(wrap(to - yaw) / 45.0) + 8) % 8;
-            l.add(new Hud.Line(w.name + "  " + ARROWS[idx] + " " + Math.round((Double) o[1]) + "m", color, null));
+            l.add(new Hud.Line(w.name + "  " + arrow(dx, dz, yaw) + " " + Math.round((Double) o[1]) + "m", color, null));
         }
         return new Hud.Text(l);
     }

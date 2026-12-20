@@ -672,17 +672,13 @@ impl App {
         let full = ui.max_rect();
         let bar_h = 48.0;
         let bar = Rect::from_min_size(full.min, Vec2::new(full.width(), bar_h));
-        if t.dark {
-            ui.painter().rect_filled(bar, 0.0, t.title_bg);
-        } else {
-            gradient_diag(ui, bar, mix(t.title_bg, Color32::WHITE, 0.06), mix(t.title_bg, Color32::from_rgb(0, 40, 140), 0.12));
-        }
+        ui.painter().rect_filled(bar, 0.0, t.title_bg);
         self.title_bar_interact(ui, bar);
-        // title
         let p = ui.painter();
-        p.text(bar.left_center() + Vec2::new(18.0, 0.0), Align2::LEFT_CENTER, "Open Craft", FontId::proportional(21.0), t.title_fg);
-        let tw = 18.0 + 112.0;
-        p.text(egui::pos2(bar.left() + tw, bar.center().y + 2.0), Align2::LEFT_CENTER, concat!("v", ocl_version!()), FontId::proportional(11.0), t.title_fg.gamma_multiply(0.75));
+        let left = bar.left_center();
+        p.text(left + Vec2::new(25.0, 0.0), Align2::CENTER_CENTER, ph::CUBE, FontId::proportional(24.0), t.title_fg);
+        p.text(left + Vec2::new(46.0, -8.0), Align2::LEFT_CENTER, "Open Craft", FontId::proportional(17.0), t.title_fg);
+        p.text(left + Vec2::new(46.0, 10.0), Align2::LEFT_CENTER, format!("v{}", core::VERSION), FontId::proportional(12.0), t.title_fg);
         // tabs centred
         // Same four tabs as PCL CE: 启动 / 下载 / 设置 / 工具 (联机 and 插件 live under 工具).
         let tabs = [(Page::Home, ph::PLAY, "启动"), (Page::Download, ph::DOWNLOAD_SIMPLE, "下载"), (Page::Settings, ph::GEAR_SIX, "设置"), (Page::More, ph::WRENCH, "工具")];
@@ -722,11 +718,11 @@ impl App {
             let on = active_top == pg;
             let p = ui.painter();
             if on {
-                p.rect_filled(r, 17.0, if t.dark { t.accent } else { Color32::WHITE });
+                p.rect_filled(r, 9.0, Color32::from_white_alpha(38));
             } else if resp.hovered() {
                 p.rect_filled(r, 17.0, Color32::from_white_alpha(38));
             }
-            let fg = if on { if t.dark { Color32::WHITE } else { t.title_bg } } else { t.title_fg };
+            let fg = if on { t.title_fg } else { t.title_fg.gamma_multiply(0.84) };
             p.text(r.center() - Vec2::new(16.0, 0.0), Align2::CENTER_CENTER, icon, FontId::proportional(18.0), fg);
             p.text(r.center() + Vec2::new(11.0, 0.0), Align2::CENTER_CENTER, label, FontId::proportional(15.0), fg);
             if resp.clicked() {
@@ -769,7 +765,7 @@ impl App {
                 x += 34.0;
             }
         }
-        let title = if on_home { format!("Open Craft Launcher v{}", core::VERSION) } else { self.page.title() };
+        let title = if on_home { format!("Open Craft Launcher v{}", core::VERSION) } else { format!("{}   ·   v{}", self.page.title(), core::VERSION) };
         ui.painter().text(egui::pos2(x + 6.0, bar.center().y), Align2::LEFT_CENTER, title, FontId::proportional(15.0), t.title_fg);
         let mut bu = ui.new_child(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::right_to_left(egui::Align::Center)));
         self.window_buttons(&mut bu, t.title_fg, Color32::from_white_alpha(40), 1);
@@ -869,7 +865,7 @@ impl App {
         if !native {
             ui.painter().rect_filled(title, 0.0, t.title_bg);
             self.title_bar_interact(ui, title);
-            ui.painter().text(title.center(), Align2::CENTER_CENTER, format!("Open Craft Launcher {}", core::VERSION), FontId::proportional(13.0), t.title_fg);
+            ui.painter().text(title.center(), Align2::CENTER_CENTER, format!("Open Craft Launcher v{}", core::VERSION), FontId::proportional(13.0), t.title_fg);
             ui.painter().text(title.left_center() + Vec2::new(12.0, 0.0), Align2::LEFT_CENTER, ph::CUBE, FontId::proportional(15.0), t.accent);
             let mut bu = ui.new_child(egui::UiBuilder::new().max_rect(title).layout(egui::Layout::right_to_left(egui::Align::Center)));
             self.window_buttons(&mut bu, t.title_fg, t.hover, 2);
@@ -1065,7 +1061,7 @@ impl App {
         ui.painter().rect_stroke(full, 0.0, Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
         let bar = Rect::from_min_size(full.min, Vec2::new(full.width(), 32.0));
         self.title_bar_interact(ui, bar);
-        ui.painter().text(bar.left_center() + Vec2::new(14.0, 0.0), Align2::LEFT_CENTER, "OPEN CRAFT LAUNCHER", FontId::proportional(12.5), t.text.gamma_multiply(0.85));
+        ui.painter().text(bar.left_center() + Vec2::new(14.0, 0.0), Align2::LEFT_CENTER, format!("OPEN CRAFT LAUNCHER   v{}", core::VERSION), FontId::proportional(12.5), t.text.gamma_multiply(0.85));
         let mut bu = ui.new_child(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::right_to_left(egui::Align::Center)));
         self.window_buttons(&mut bu, t.text, t.hover, 0);
         let body = Rect::from_min_max(egui::pos2(full.left() + 1.0, bar.bottom()), full.max - Vec2::splat(1.0));
@@ -1406,7 +1402,7 @@ pub fn run() -> eframe::Result<()> {
         egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }
     });
     let mut vp = egui::ViewportBuilder::default()
-        .with_title("Open Craft Launcher")
+        .with_title(format!("Open Craft Launcher v{}", core::VERSION))
         .with_inner_size([1000.0, 640.0])
         .with_min_inner_size([820.0, 520.0])
         .with_decorations(c.native_titlebar)

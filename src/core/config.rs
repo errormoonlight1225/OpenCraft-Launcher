@@ -131,6 +131,12 @@ pub struct HudModule {
 
 /// Every HUD module, in drawing order, with its default state and place.
 pub const HUD_MODULES: &[(&str, bool, &str)] = &[
+    ("death", false, "tr"),
+    ("health", false, "tr"),
+    ("durability", false, "tr"),
+    ("session", false, "br"),
+    ("block", false, "tc"),
+    ("crosshair", false, "tc"),
     ("fps", true, "tl"),
     ("cps", true, "tl"),
     ("ping", false, "tl"),

@@ -19,6 +19,7 @@ pub mod serverping;
 pub mod skins;
 pub mod sync;
 pub mod tasks;
+pub mod terracotta;
 pub mod versions;
 pub mod worlddl;
 
@@ -65,6 +66,13 @@ pub fn take_toasts() -> Vec<(String, ToastKind)> {
 
 #[cfg(test)]
 mod version_tests {
+    #[test]
+    fn release_notes_match_launcher() {
+        let title = include_str!("../../RELEASE_NOTES.md").lines().next().unwrap();
+        let version = super::VERSION.replace('-', " ");
+        assert_eq!(title, format!("## Open Craft Launcher {version}"));
+    }
+
     #[test]
     fn version_matches_cargo() {
         // Cargo.toml must hold the first three parts of the launcher version.

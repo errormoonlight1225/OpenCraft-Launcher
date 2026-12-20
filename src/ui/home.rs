@@ -8,6 +8,8 @@ use egui::{Align2, Color32, FontId, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use egui_phosphor::regular as ph;
 use std::collections::HashSet;
 
+mod dashboard;
+
 #[derive(Default)]
 pub struct State {
     pub list: Vec<Instance>,
@@ -63,6 +65,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 /// Big launch button behaviour shared by layouts. Returns (label, sub).
 fn launch_or_kill(app: &mut App, inst: Option<&Instance>) {
     let Some(i) = inst else {
+        app.download.tab = 0;
         app.go(Page::Download);
         return;
     };
@@ -141,40 +144,6 @@ fn running_card(app: &mut App, ui: &mut Ui) {
     }
 }
 
-fn recent_card(app: &mut App, ui: &mut Ui) {
-    let t = app.theme.clone();
-    let list: Vec<Instance> = app.home.list.iter().take(5).cloned().collect();
-    section(ui, &t, "最近游玩", |ui| {
-        if list.is_empty() {
-            ui.label(weak(&t, "还没有实例，去「下载」安装一个 Minecraft 版本吧"));
-            if primary(ui, &t, format!("{}  下载游戏", ph::DOWNLOAD_SIMPLE)).clicked() {
-                app.go(Page::Download);
-            }
-            return;
-        }
-        for i in list {
-            let resp = ui
-                .horizontal(|ui| {
-                    instance_tile(ui, &i.loader, 30.0);
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new(&i.id).strong());
-                        ui.label(weak(&t, format!("{} · {}", i.display_loader(), human_ago(i.settings.last_played))));
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button(ph::PLAY).on_hover_text("启动").clicked() {
-                            select_instance(&i.id);
-                            launch_instance(&i.id, None);
-                        }
-                    });
-                })
-                .response;
-            if resp.interact(Sense::click()).clicked() {
-                select_instance(&i.id);
-            }
-        }
-    });
-}
-
 /* ---------------- PCL ---------------- */
 fn pcl(app: &mut App, ui: &mut Ui) {
     let t = app.theme.clone();
@@ -201,7 +170,7 @@ fn pcl(app: &mut App, ui: &mut Ui) {
     let widths: Vec<f32> = kinds.iter().map(|(_, l)| ui.painter().layout_no_wrap(l.to_string(), font.clone(), t.text).size().x + 50.0).collect();
     let total: f32 = widths.iter().sum::<f32>() + 6.0 * (kinds.len() - 1) as f32;
     let mut x = side.center().x - total / 2.0;
-    let py = side.top() + 30.0;
+    let py = side.top() + 24.0;
     let mut picked = None;
     for (n, (icon, label)) in kinds.iter().enumerate() {
         let r = Rect::from_min_size(egui::pos2(x, py), Vec2::new(widths[n], 32.0));
@@ -241,16 +210,19 @@ fn pcl(app: &mut App, ui: &mut Ui) {
     if app.home.kind_pick.is_some() && acc.as_ref().map(|a| a.kind == "offline").unwrap_or(false) {
         app.home.kind_pick = None;
     }
-    // avatar + name selector
-    let mut s = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(egui::pos2(inner.left(), side.top() + 110.0), egui::pos2(inner.right(), side.top() + 280.0))));
-    s.vertical_centered(|ui| {
-        ui.add_space(30.0);
-        let r = app.avatar(ui, acc.as_ref(), 64.0);
-        if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            app.go(Page::Accounts);
-        }
-    });
-    let field = Rect::from_min_size(egui::pos2(inner.left(), side.top() + 238.0), Vec2::new(inner.width(), 34.0));
+    // Centre the profile between account types and the fixed launch controls.
+    let cy = (py + 32.0 + side.bottom() - 148.0) * 0.5;
+    let face = Rect::from_center_size(egui::pos2(side.center().x, cy - 48.0), Vec2::splat(68.0));
+    ui.painter().rect_filled(face.expand(9.0), 14.0, t.accent.gamma_multiply(0.10));
+    let mut s = ui.new_child(egui::UiBuilder::new().max_rect(face));
+    if app.avatar(&mut s, acc.as_ref(), 68.0).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("管理账户").clicked() {
+        app.go(Page::Accounts);
+    }
+    let field = Rect::from_min_size(egui::pos2(inner.left(), cy + 9.0), Vec2::new(inner.width(), 36.0));
+    let manage = Rect::from_center_size(egui::pos2(side.center().x, cy + 71.0), Vec2::new(120.0, 30.0));
+    let edit = ui.interact(manage, ui.scope_id().with("account-manager"), Sense::click());
+    ui.painter().text(manage.center(), Align2::CENTER_CENTER, format!("{}  管理账户", ph::USERS), FontId::proportional(13.0), if edit.hovered() { t.accent } else { t.weak });
+    if edit.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { app.go(Page::Accounts); }
     let caret = Rect::from_min_max(egui::pos2(field.right() - 30.0, field.top()), field.max);
     let fid = ui.scope_id().with("pcl-name");
     let editing = cur == 1 && ui.memory(|m| m.has_focus(fid.with("edit")));
@@ -324,19 +296,24 @@ fn pcl(app: &mut App, ui: &mut Ui) {
     if go_accounts {
         app.go(Page::Accounts);
     }
-    // bottom: outlined launch button and the two version buttons
+    // Keep the primary action visible even at the minimum window height.
     let bottom = Rect::from_min_max(egui::pos2(inner.left(), side.bottom() - 148.0), egui::pos2(inner.right(), side.bottom() - 24.0));
     let running = inst.as_ref().and_then(|i| running_of(&i.id)).is_some();
     let lr = Rect::from_min_size(bottom.min, Vec2::new(bottom.width(), 66.0));
     let resp = ui.interact(lr, ui.scope_id().with("pcl-launch"), Sense::click());
     let base = if running { t.danger } else { t.accent };
-    let fill = if resp.is_pointer_button_down_on() { base.gamma_multiply(0.18) } else if resp.hovered() { base.gamma_multiply(0.09) } else { Color32::TRANSPARENT };
+    let fill = if resp.is_pointer_button_down_on() { mix(base, Color32::BLACK, 0.15) } else if resp.hovered() { mix(base, Color32::WHITE, 0.10) } else { base };
     let p = ui.painter();
-    p.rect_filled(lr, 4.0, fill);
-    p.rect_stroke(lr, 4.0, Stroke::new(1.0, base), egui::StrokeKind::Inside);
+    p.rect_filled(lr, 11.0, fill);
     let label = if inst.is_none() { "下载游戏" } else if running { "结束游戏" } else { "启动游戏" };
-    p.text(lr.center() - Vec2::new(0.0, 10.0), Align2::CENTER_CENTER, label, FontId::proportional(15.5), base);
-    p.text(lr.center() + Vec2::new(0.0, 12.0), Align2::CENTER_CENTER, inst.as_ref().map(|i| i.id.as_str()).unwrap_or("还没有可用的版本"), FontId::proportional(12.0), t.weak);
+    let icon = if inst.is_none() { ph::DOWNLOAD_SIMPLE } else if running { ph::STOP } else { ph::PLAY };
+    let ink = if running { Color32::WHITE } else { t.accent_text };
+    p.text(lr.center() - Vec2::new(0.0, 11.0), Align2::CENTER_CENTER, format!("{icon}  {label}"), FontId::proportional(17.0), ink);
+    let id = inst.as_ref().map(|i| i.id.as_str()).unwrap_or("选择 Minecraft 版本");
+    let mut job = egui::text::LayoutJob::simple_singleline(id.into(), FontId::proportional(12.0), ink.gamma_multiply(0.88));
+    job.wrap = egui::text::TextWrapping::truncate_at_width(lr.width() - 24.0);
+    let gal = p.layout_job(job);
+    p.galley(lr.center() + Vec2::new(-gal.size().x * 0.5, 4.0), gal, ink);
     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         launch_or_kill(app, inst.as_ref());
     }
@@ -347,12 +324,12 @@ fn pcl(app: &mut App, ui: &mut Ui) {
         let enabled = k == 0 || inst.is_some();
         let resp = ui.interact(r, ui.scope_id().with(("pcl-ver", k)), if enabled { Sense::click() } else { Sense::hover() });
         let resp = if enabled { resp } else { resp.on_hover_text("还没有可用的版本，先去「下载」安装一个") };
-        let col = if resp.hovered() && enabled { t.accent } else { mix(t.text, t.side, if enabled { 0.25 } else { 0.7 }) };
+        let col = if resp.hovered() && enabled { t.accent } else { t.border };
         let p = ui.painter();
         if resp.is_pointer_button_down_on() {
             p.rect_filled(r, 4.0, t.accent.gamma_multiply(0.12));
         }
-        p.rect_stroke(r, 4.0, Stroke::new(1.0, col), egui::StrokeKind::Inside);
+        p.rect_stroke(r, 9.0, Stroke::new(1.0, col), egui::StrokeKind::Inside);
         p.text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(14.0), if !enabled { t.weak } else if resp.hovered() { t.accent } else { t.text });
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             match (&inst, k) {
@@ -365,33 +342,7 @@ fn pcl(app: &mut App, ui: &mut Ui) {
     let content = Rect::from_min_max(egui::pos2(side.right(), full.top()), full.max);
     let mut c = ui.new_child(egui::UiBuilder::new().max_rect(content));
     super::scroll_page(&mut c, "pcl-home", |ui| {
-        running_card(app, ui);
-        tip_card(app, ui);
-        recent_card(app, ui);
-        quick_links(app, ui);
-    });
-}
-
-fn quick_links(app: &mut App, ui: &mut Ui) {
-    let t = app.theme.clone();
-    section(ui, &t, "快捷入口", |ui| {
-        ui.horizontal_wrapped(|ui| {
-            for (icon, label, page, tab) in [
-                (ph::CUBE, "安装新版本", Page::Download, 0usize),
-                (ph::PUZZLE_PIECE, "下载 Mod", Page::Download, 1),
-                (ph::PACKAGE, "整合包", Page::Download, 2),
-                (ph::STOREFRONT, "插件商店", Page::Plugins, 0),
-                (ph::GLOBE_HEMISPHERE_WEST, "联机大厅", Page::Network, 0),
-            ] {
-                if ui.add(egui::Button::new(format!("{icon}  {label}")).min_size(Vec2::new(120.0, 34.0))).clicked() {
-                    match page {
-                        Page::Download => app.download.tab = tab,
-                        _ => {}
-                    }
-                    app.go(page);
-                }
-            }
-        });
+        dashboard::show(app, ui);
     });
 }
 
@@ -401,12 +352,7 @@ fn hmcl(app: &mut App, ui: &mut Ui) {
     let full = ui.max_rect();
     let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(full.min, egui::pos2(full.right(), full.bottom() - 90.0))));
     super::scroll_page(&mut c, "hmcl-home", |ui| {
-        card(ui, &t, |ui| {
-            ui.label(RichText::new("欢迎使用 Open Craft Launcher").size(17.0).strong());
-            ui.label(weak(&t, format!("{} · Java 自动管理 · 插件 {} 个", platform::os_display(), crate::plugins::list().len())));
-        });
-        running_card(app, ui);
-        tip_card(app, ui);
+        dashboard::show(app, ui);
     });
     // HMCL's launch button: a raised rectangle, with a narrow version-picker segment
     let inst = app.home.selected_instance();
@@ -527,7 +473,7 @@ fn prism(app: &mut App, ui: &mut Ui) {
     let mut ctx_act: Option<(String, PAct)> = None;
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(&mut v, |ui| {
         if groups.is_empty() {
-            empty_state(ui, &t, ph::CUBE, "没有实例。点击工具栏的「添加实例」安装一个。");
+            dashboard::banner(app, ui, None);
         }
         for (g, items) in &groups {
             let collapsed = app.home.collapsed.contains(g);
@@ -889,7 +835,7 @@ fn baka(app: &mut App, ui: &mut Ui) {
 
     let inst = app.home.selected_instance();
     let running = inst.as_ref().and_then(|i| running_of(&i.id)).is_some();
-    let unit = 124.0;
+    let unit = ((full.height() - 142.0) / 3.0).clamp(98.0, 124.0);
     let gap = 8.0;
     let origin = egui::pos2(full.left() + pad, full.top() + 96.0);
     let mut tiles: Vec<(f32, f32, f32, f32, Color32, &str, String, String, u32)> = vec![

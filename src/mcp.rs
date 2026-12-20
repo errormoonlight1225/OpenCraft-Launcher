@@ -252,7 +252,7 @@ fn error(s: impl Into<String>) -> Value {
 
 fn call(name: &str, args: Value) -> Value {
     if !config::get().agent.mcp {
-        return error("AI control is turned off. In OpenCraft Launcher open 更多 → Beta → OpenCraft Agent and enable 「AI 控制（MCP）」, then start the game again.");
+        return error("AI control is turned off. In OpenCraft Launcher open Beta → Agent 与地图下载 (Agent & maps) and enable 「AI 控制（MCP）」, then start the game again.");
     }
     let Some(tool) = tools().into_iter().find(|t| t.name == name) else { return error(format!("unknown tool {name}")) };
     match tool.name {

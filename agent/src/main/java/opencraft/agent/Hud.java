@@ -34,7 +34,7 @@ final class Hud {
     // ------------------------------------------------------------------ config
 
     static final String[] MODULES = {"fps", "cps", "ping", "keystrokes", "coords", "toggles", "clock", "server", "speed", "day", "memory",
-            "reach", "combo", "saturation", "items", "packs", "waypoints", "effects", "armor", "target", "compass"};
+            "reach", "combo", "saturation", "items", "packs", "waypoints", "effects", "armor", "target", "compass", "death", "health", "session", "block", "durability", "crosshair"};
 
     static final class Mod {
         final String id;
@@ -66,12 +66,13 @@ final class Hud {
         boolean zoomScroll = true;
         String time = "off";     // off | day | noon | sunset | night | midnight
         String weather = "off";  // off | clear | rain | thunder
+        boolean trackSurvival;
         List<Mod> mods = new ArrayList<Mod>();
 
         Cfg() {
             for (String id : MODULES) {
                 boolean on = "fps".equals(id) || "cps".equals(id) || "keystrokes".equals(id) || "coords".equals(id)
-                        || "toggles".equals(id) || "effects".equals(id) || "armor".equals(id);
+                        || "toggles".equals(id) || "effects".equals(id) || "armor".equals(id) || "waypoints".equals(id);
                 String pos = "effects".equals(id) ? "ml" : "armor".equals(id) || "target".equals(id) ? "mr" : "compass".equals(id) ? "tc" : "tl";
                 mods.add(new Mod(id, on, pos));
             }
@@ -88,43 +89,49 @@ final class Hud {
         File f = new File(cfgPath);
         long stamp = f.isFile() ? f.lastModified() ^ f.length() : 0;
         if (stamp == cfgStamp) return;
-        cfgStamp = stamp;
+        if (stamp == 0) return;
         Cfg c = new Cfg();
         try {
-            if (stamp != 0) {
-                Map<String, Object> m = (Map<String, Object>) Json.parse(new String(Files.readAllBytes(f.toPath()), Agent.UTF8));
-                c.enabled = bool(m, "enabled", c.enabled);
-                c.lang = m.get("lang") instanceof String ? (String) m.get("lang") : c.lang;
-                c.color = num(m, "color", c.color) & 0xFFFFFF;
-                c.background = bool(m, "background", c.background);
-                c.fullbright = bool(m, "fullbright", c.fullbright);
-                c.toggleSprint = bool(m, "toggleSprint", c.toggleSprint);
-                c.toggleSneak = bool(m, "toggleSneak", c.toggleSneak);
-                c.zoomFactor = Math.max(2, Math.min(10, num(m, "zoomFactor", c.zoomFactor)));
-                c.keyZoom = num(m, "keyZoom", c.keyZoom);
-                c.keyHud = num(m, "keyHud", c.keyHud);
-                c.keyFullbright = num(m, "keyFullbright", c.keyFullbright);
-                c.keyFreelook = num(m, "keyFreelook", c.keyFreelook);
-                c.keyWaypoint = num(m, "keyWaypoint", c.keyWaypoint);
-                c.freelook = bool(m, "freelook", c.freelook);
-                c.zoomScroll = bool(m, "zoomScroll", c.zoomScroll);
-                if (m.get("time") instanceof String) c.time = (String) m.get("time");
-                if (m.get("weather") instanceof String) c.weather = (String) m.get("weather");
-                Object mods = m.get("modules");
-                if (mods instanceof List) {
-                    List<Mod> l = new ArrayList<Mod>();
-                    for (Object o : (List<Object>) mods) {
-                        if (!(o instanceof Map)) continue;
-                        Map<String, Object> e = (Map<String, Object>) o;
-                        if (!(e.get("id") instanceof String)) continue;
-                        l.add(new Mod((String) e.get("id"), bool(e, "on", true), e.get("pos") instanceof String ? (String) e.get("pos") : "tl"));
-                    }
-                    c.mods = l;
+            Map<String, Object> m = (Map<String, Object>) Json.parse(new String(Files.readAllBytes(f.toPath()), Agent.UTF8));
+            c.enabled = bool(m, "enabled", c.enabled);
+            c.lang = m.get("lang") instanceof String ? (String) m.get("lang") : c.lang;
+            c.color = num(m, "color", c.color) & 0xFFFFFF;
+            c.background = bool(m, "background", c.background);
+            c.fullbright = bool(m, "fullbright", c.fullbright);
+            c.toggleSprint = bool(m, "toggleSprint", c.toggleSprint);
+            c.toggleSneak = bool(m, "toggleSneak", c.toggleSneak);
+            c.zoomFactor = Math.max(2, Math.min(10, num(m, "zoomFactor", c.zoomFactor)));
+            c.keyZoom = num(m, "keyZoom", c.keyZoom);
+            c.keyHud = num(m, "keyHud", c.keyHud);
+            c.keyFullbright = num(m, "keyFullbright", c.keyFullbright);
+            c.keyFreelook = num(m, "keyFreelook", c.keyFreelook);
+            c.keyWaypoint = num(m, "keyWaypoint", c.keyWaypoint);
+            c.freelook = bool(m, "freelook", c.freelook);
+            c.zoomScroll = bool(m, "zoomScroll", c.zoomScroll);
+            if (m.get("time") instanceof String) c.time = (String) m.get("time");
+            if (m.get("weather") instanceof String) c.weather = (String) m.get("weather");
+            Object mods = m.get("modules");
+            if (mods instanceof List) {
+                List<Mod> l = new ArrayList<Mod>();
+                for (Object o : (List<Object>) mods) {
+                    if (!(o instanceof Map)) continue;
+                    Map<String, Object> e = (Map<String, Object>) o;
+                    if (!(e.get("id") instanceof String)) continue;
+                    l.add(new Mod((String) e.get("id"), bool(e, "on", true), e.get("pos") instanceof String ? (String) e.get("pos") : "tl"));
                 }
+                c.mods = l;
             }
         } catch (Throwable t) {
             Agent.info("HUD config " + cfgPath + ": " + t);
+            return;
         }
+        for (Mod m : c.mods) {
+            if (m.on && ("death".equals(m.id) || "session".equals(m.id) || "health".equals(m.id))) {
+                c.trackSurvival = true;
+                break;
+            }
+        }
+        cfgStamp = stamp;
         Cfg old = cfg;
         cfg = c;
         if (old.fullbright != c.fullbright) fullbrightOn = c.fullbright;
@@ -276,7 +283,8 @@ final class Hud {
     }
 
     private static boolean visible = true;
-    private static boolean fullbrightOn;
+    private static volatile boolean fullbrightOn;
+    private static Survival survival;
     private static boolean sprintToggled, sneakToggled;
     private static int frames, fps;
     private static long fpsAt;
@@ -297,6 +305,16 @@ final class Hud {
         Extras.afterWorld(player);
         input(mc, opts, screen, player, c, now);
         Extras.input(mc, opts, screen, player, c, now, c.enabled && screen == null && player != null);
+        // Keep tracking during F1, F3 and manual hide, even behind the death screen.
+        if (!c.trackSurvival || !c.enabled || player == null) survival = null;
+        else {
+            if (survival == null) survival = new Survival();
+            try {
+                survival.sample(mc, player, screen, now);
+            } catch (Throwable t) {
+                if (errors++ < 5) Agent.info("HUD survival: " + t);
+            }
+        }
         if (!c.enabled || !visible || player == null) return;
         if (R.b(R.tryGet(opts, "hideGui")) || debugShown(mc, opts)) return;
         if (!Draw.begin(mc, arg)) return;
@@ -390,7 +408,7 @@ final class Hud {
         boolean hud = pressed(c.keyHud), fb = pressed(c.keyFullbright);
         if (free && hud && c.enabled) {
             visible = !visible;
-            actionbar(player, visible ? t("HUD shown", "HUD 已显示") : t("HUD hidden (Right Shift to show)", "HUD 已隐藏（右 Shift 显示）"));
+            actionbar(player, visible ? t("HUD shown", "HUD 已显示") : t("HUD hidden", "HUD 已隐藏"));
         }
         if (free && fb && c.enabled) {
             fullbrightOn = !fullbrightOn;
@@ -515,7 +533,7 @@ final class Hud {
         }
     }
 
-    static final class Text extends Block {
+    static class Text extends Block {
         final List<Line> lines;
         final boolean icons;
 
@@ -535,7 +553,12 @@ final class Hud {
         }
 
         void draw(int x, int y, boolean right) {
-            if (cfg.background) Draw.fill(x, y, x + w, y + h, 0x70000000);
+            if (cfg.background) {
+                // Soft dark tile with one-pixel stepped corners.
+                Draw.fill(x, y + 1, x + w, y + h - 1, 0x9C0B1322);
+                Draw.fill(x + 1, y, x + w - 1, y + 1, 0x9C0B1322);
+                Draw.fill(x + 1, y + h - 1, x + w - 1, y + h, 0x9C0B1322);
+            }
             int yy = y + PAD;
             for (Line l : lines) {
                 int tw = Draw.width(l.text) + (icons ? 18 : 0);
@@ -590,10 +613,10 @@ final class Hud {
             if (mid != null) {
                 int total = height(mid);
                 int y = (H - total) / 2, dx = 0;
-                if (y < topEnd + GAP * 3) {
+                if (y < topEnd + GAP * 3 || y + total > bottomStart - GAP) {
                     // below the top column if it fits there, else beside it
                     if (topEnd + GAP * 3 + total <= bottomStart - GAP) y = topEnd + GAP * 3;
-                    else dx = width(top) + GAP * 2;
+                    else dx = Math.max(width(top), width(bottom)) + GAP * 2;
                 }
                 stack(mid, y, dx, W, right);
             }
@@ -684,6 +707,35 @@ final class Hud {
         }
         if ("effects".equals(id)) return effects(player, color);
         if ("armor".equals(id)) return armor(player, color);
+        if ("death".equals(id) || "session".equals(id) || "health".equals(id))
+            return survival == null ? null : survival.build(id, mc, player, color, now);
+        if ("block".equals(id)) {
+            Object hit = R.get(mc, "hitResult");
+            if (hit == null || !"BLOCK".equals(R.enumName(R.call(hit, "getType")))) return null;
+            Object pos = R.call(hit, "getBlockPos");
+            Object state = R.call(R.get(mc, "level"), "getBlockState", pos);
+            Object name = R.tryCall(R.call(state, "getBlock"), "getName");
+            String label = name == null || name == R.MISSING ? String.valueOf(Game.blockJson(state).get("id")) : Game.str(name);
+            return one(t("Block: ", "方块：") + label + "  " + R.call(pos, "getX") + " / "
+                    + R.call(pos, "getY") + " / " + R.call(pos, "getZ"), color);
+        }
+        if ("durability".equals(id)) {
+            Object st = R.call(player, "getMainHandItem");
+            if (st == null || !R.b(R.call(st, "isDamageableItem"))) return null;
+            int max = R.i(R.call(st, "getMaxDamage")), left = max - R.i(R.call(st, "getDamageValue"));
+            return left > Math.max(1, max / 10) ? null : one(t("Low durability: ", "耐久不足：")
+                    + Game.str(R.call(st, "getHoverName")) + "  " + left + "/" + max, 0xFFFF6868);
+        }
+        if ("crosshair".equals(id)) {
+            int x = Draw.screenW() / 2, y = Draw.screenH() / 2;
+            // Bracket the vanilla reticle without obscuring its attack indicator.
+            for (int d : new int[] {-1, 1}) {
+                int xx = x + d * 10;
+                Draw.fill(xx - 1, y - 4, xx + 2, y + 5, 0x99000000);
+                Draw.fill(xx, y - 3, xx + 1, y + 4, color);
+            }
+            return null;
+        }
         return Extras.build(id, mc, player, color, now);
     }
 

@@ -7,8 +7,12 @@ use crate::network::{self, TERMS_VERSION};
 use egui::{RichText, Ui};
 use egui_phosphor::regular as ph;
 
+mod terracotta;
+
 #[derive(Default)]
 pub struct State {
+    show_terra: bool,
+    terra: terracotta::Panel,
     chat: String,
     room_chat: String,
     code: String,
@@ -47,6 +51,16 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     }
     if app.net.logout.poll() {
         app.net.logout.value = None;
+    }
+    ui.add_space(8.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(18.0);
+        ui.selectable_value(&mut app.net.show_terra, false, "OpenCraft 联机");
+        ui.selectable_value(&mut app.net.show_terra, true, "陶瓦联机 · Terracotta");
+    });
+    if app.net.show_terra {
+        super::scroll_page(ui, "terracotta", |ui| app.net.terra.show(ui, &t));
+        return;
     }
     let cfg = config::get().network;
     let s = network::state();

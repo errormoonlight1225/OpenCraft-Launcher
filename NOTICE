@@ -14,3 +14,11 @@ licensed under the Apache License, Version 2.0:
 These were re-implemented in Rust/egui; no PCL CE source files or image
 assets are included. A copy of the Apache License 2.0 is available at
 https://www.apache.org/licenses/LICENSE-2.0
+
+Terracotta | 陶瓦联机
+Copyright © burningtnt and Terracotta contributors.
+https://github.com/burningtnt/Terracotta/tree/v0.4.2
+GNU AGPL v3.0 or later, with the exception described in the upstream README.
+OpenCraft communicates with the unmodified standalone application over local
+HTTP. The upstream binary is downloaded separately or installed by the user.
+License: https://github.com/burningtnt/Terracotta/blob/v0.4.2/LICENSE

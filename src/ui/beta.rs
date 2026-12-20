@@ -1,4 +1,4 @@
-//! 更多 → Beta: experimental features: OpenCraft Agent (AI control over MCP,
+//! 更多 → Beta: in-game HUD, tools, OpenCraft Agent (AI control over MCP,
 //! F9 world download in vanilla) and 服务器地图下载 with mods.
 
 use super::widgets::*;
@@ -7,8 +7,12 @@ use crate::core::{agent, config, instances, platform, worlddl, ToastKind};
 use egui::{RichText, Ui};
 use egui_phosphor::regular as ph;
 
+mod hud;
+
 #[derive(Default)]
 pub struct State {
+    hud: hud::Editor,
+    pub(super) show_agent: bool,
     inst: String,
     job: Async<String>,
     agreed: bool,
@@ -27,27 +31,24 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             None => {}
         }
     }
-    let list = super::cache::get("instances", instances::list);
     let st = &mut app.more.beta;
+    let en = config::get().agent.hud.lang == "en";
+    ui.add_space(8.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(18.0);
+        ui.selectable_value(&mut st.show_agent, false, if en { "In-game HUD" } else { "游戏内 HUD" });
+        ui.selectable_value(&mut st.show_agent, true, if en { "Agent & maps" } else { "Agent 与地图下载" });
+        if st.job.busy { ui.spinner(); }
+    });
+    if !st.show_agent {
+        super::scroll_page(ui, "beta-hud", |ui| hud::show(ui, &t, &mut st.hud));
+        return;
+    }
+    let list = super::cache::get("instances", instances::list);
     if !list.iter().any(|i| i.id == st.inst) {
         st.inst = app.home.selected_instance().map(|i| i.id).or_else(|| list.first().map(|i| i.id.clone())).unwrap_or_default();
     }
     super::scroll_page(ui, "beta", |ui| {
-        card(ui, &t, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(ph::FLASK).size(26.0).color(t.accent));
-                ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("测试版功能").size(17.0).strong());
-                        ui.label(RichText::new(" BETA ").size(11.0).color(egui::Color32::WHITE).background_color(t.warn));
-                    });
-                    ui.label(weak(&t, "还在打磨中的功能。可能会有问题，欢迎反馈。"));
-                });
-            });
-        });
-
-        ingame_section(ui, &t);
-
         agent_section(ui, &t, st);
 
         section(ui, &t, "服务器地图下载：使用前请注意", |ui| {
@@ -170,7 +171,7 @@ fn agent_section(ui: &mut Ui, t: &super::theme::Theme, st: &mut State) {
             ui.label(RichText::new(format!("{}  使用前请注意", ph::WARNING)).strong().color(t.warn));
             ui.label("· AI 控制能做玩家能做的一切：走动、挖放方块、打开箱子、点菜单、发聊天和命令。它可能做出你不想要的操作，请在能承担后果的存档或服务器里使用，并留意它在做什么。");
             ui.label("· 很多服务器把自动操作（机器人）和下载地图视为作弊，可能导致封禁。只在允许的服务器上使用，例如你自己的服务器。");
-            ui.label("· 只有你自己电脑上的 MCP 客户端（如 Claude Desktop、Claude Code）能连上游戏，连接需要每次启动随机生成的密钥。");
+            ui.label("· 只有你自己电脑上的 MCP 客户端（如 Codex CLI、Claude Code）能连上游戏，连接需要每次启动随机生成的密钥。");
             ui.checkbox(&mut st.agent_agreed, "我已了解，并对使用后果负责");
             ui.add_enabled_ui(st.agent_agreed, |ui| {
                 if primary(ui, t, "同意并继续").clicked() {
@@ -197,6 +198,13 @@ fn agent_section(ui: &mut Ui, t: &super::theme::Theme, st: &mut State) {
             ui.add_space(8.0);
             ui.label(RichText::new("连接 AI").strong());
             let exe = mcp_command();
+            ui.label("ChatGPT 桌面端（本机模式）：设置 → MCP 服务器 → 添加服务器，名称填 opencraft，类型选 STDIO。保存并重启后用 /mcp 检查。");
+            code_block(ui, t, "命令", &exe);
+            code_block(ui, t, "参数", "--mcp");
+            ui.label(weak(t, "仅限支持本地 MCP 的客户端。网页与云端不会自动连接本机。请勿公开游戏控制端口。"));
+            ui.hyperlink_to("OpenAI MCP 配置说明", "https://learn.chatgpt.com/docs/extend/mcp?surface=cli");
+            let codex = format!("codex mcp add opencraft -- \"{exe}\" --mcp");
+            code_block(ui, t, "Codex CLI：在终端运行", &codex);
             let claude_code = format!("claude mcp add opencraft -- \"{exe}\" --mcp");
             let desktop = serde_json::to_string_pretty(&serde_json::json!({"mcpServers": {"opencraft": {"command": exe, "args": ["--mcp"]}}})).unwrap_or_default();
             code_block(ui, t, "Claude Code：在终端运行", &claude_code);
@@ -217,230 +225,6 @@ fn agent_section(ui: &mut Ui, t: &super::theme::Theme, st: &mut State) {
             st.agent_agreed = false;
         }
     });
-}
-
-/// (id, 中文, English) for the HUD modules.
-const MODULE_NAMES: &[(&str, &str, &str)] = &[
-    ("fps", "帧率", "FPS"),
-    ("cps", "每秒点击", "CPS"),
-    ("ping", "延迟", "Ping"),
-    ("keystrokes", "按键显示", "Keystrokes"),
-    ("coords", "坐标与朝向", "Coordinates"),
-    ("toggles", "状态提示", "Toggle status"),
-    ("clock", "时钟", "Clock"),
-    ("server", "服务器地址", "Server address"),
-    ("speed", "移动速度", "Speed"),
-    ("day", "游戏天数", "Day counter"),
-    ("memory", "内存", "Memory"),
-    ("reach", "攻击距离", "Reach"),
-    ("combo", "连击数", "Combo"),
-    ("saturation", "饱和度", "Saturation"),
-    ("items", "物品计数（弓箭）", "Item counter"),
-    ("packs", "当前资源包", "Pack display"),
-    ("waypoints", "路径点", "Waypoints"),
-    ("effects", "药水效果", "Potion effects"),
-    ("armor", "装备耐久", "Armor status"),
-    ("target", "目标血量", "Target HUD"),
-    ("compass", "指南针条", "Compass"),
-];
-
-const POSITIONS: &[(&str, &str)] = &[("tl", "左上"), ("tr", "右上"), ("ml", "左中"), ("mr", "右中"), ("bl", "左下"), ("br", "右下"), ("tc", "顶部居中")];
-
-/// GLFW key codes offered for the hotkeys.
-fn key_choices() -> Vec<(i32, String)> {
-    let mut v: Vec<(i32, String)> = (b'A'..=b'Z').map(|c| (c as i32, (c as char).to_string())).collect();
-    v.extend((0..10).map(|n| (48 + n, n.to_string())));
-    v.extend((1..=12).map(|n| (289 + n, format!("F{n}"))));
-    v.extend([(344, "右 Shift".to_string()), (340, "左 Shift".into()), (345, "右 Ctrl".into()), (342, "左 Alt".into()), (346, "右 Alt".into()), (258, "Tab".into()), (280, "Caps Lock".into()), (96, "`".into()), (-1, "不使用".into())]);
-    v
-}
-
-fn key_name(code: i32) -> String {
-    key_choices().into_iter().find(|(c, _)| *c == code).map(|(_, n)| n).unwrap_or_else(|| format!("#{code}"))
-}
-
-fn key_combo(ui: &mut Ui, id: &str, code: &mut i32) -> bool {
-    let mut changed = false;
-    egui::ComboBox::from_id_salt(id).selected_text(key_name(*code)).width(90.0).height(320.0).show_ui(ui, |ui| {
-        for (c, n) in key_choices() {
-            changed |= ui.selectable_value(code, c, n).changed();
-        }
-    });
-    changed
-}
-
-fn save_hud(h: config::HudConfig) {
-    config::update(|c| c.agent.hud = h);
-    if let Err(e) = agent::write_hud() {
-        log::warn!("hud.json: {e}");
-    }
-}
-
-/// 游戏内功能: HUD modules and tools in the style of PvP clients, in English and Chinese.
-fn ingame_section(ui: &mut Ui, t: &super::theme::Theme) {
-    let cfg = config::get().agent;
-    section(ui, t, "游戏内功能 · In-game features", |ui| {
-        ui.label(weak(t, "类似 Lunar Client 的游戏内 HUD 和小工具，由启动器注入，不需要 Fabric / Forge。支持原版 1.14.4 到最新版。游戏内文字有中文和英文（默认跟随游戏语言）。"));
-        ui.label(weak(t, "In-game HUD and tools like Lunar Client, injected by the launcher with no mod loader. Vanilla 1.14.4 and later; English and Chinese."));
-        ui.add_space(6.0);
-        let mut on = cfg.ingame;
-        if ui.checkbox(&mut on, RichText::new("启用游戏内功能 / Enable").strong()).changed() {
-            config::update(|c| c.agent.ingame = on);
-            if on {
-                let _ = agent::write_hud();
-            }
-        }
-        ui.label(weak(t, "      开关在下次启动游戏时生效；下面的设置在游戏运行时约 1 秒内生效。"));
-        if !on {
-            return;
-        }
-        let mut h = cfg.hud.clone();
-        h.modules = h.modules();
-        let before = h.clone();
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut h.enabled, "显示 HUD / Show HUD");
-            ui.add_space(12.0);
-            ui.label("语言 Language");
-            let lang = match h.lang.as_str() {
-                "en" => "English",
-                "zh" => "中文",
-                _ => "跟随游戏 / Auto",
-            };
-            egui::ComboBox::from_id_salt("hud-lang").selected_text(lang).show_ui(ui, |ui| {
-                ui.selectable_value(&mut h.lang, "auto".to_string(), "跟随游戏 / Auto");
-                ui.selectable_value(&mut h.lang, "en".to_string(), "English");
-                ui.selectable_value(&mut h.lang, "zh".to_string(), "中文");
-            });
-        });
-        ui.horizontal(|ui| {
-            ui.label("文字颜色 Text colour");
-            let mut rgb = [(h.color >> 16) as u8, (h.color >> 8) as u8, h.color as u8];
-            if ui.color_edit_button_srgb(&mut rgb).changed() {
-                h.color = (rgb[0] as u32) << 16 | (rgb[1] as u32) << 8 | rgb[2] as u32;
-            }
-            ui.add_space(12.0);
-            ui.checkbox(&mut h.background, "半透明背景 / Background");
-        });
-
-        ui.add_space(8.0);
-        ui.label(RichText::new("HUD 模块 / Modules").strong());
-        egui::Grid::new("hud-mods").num_columns(4).spacing([12.0, 4.0]).show(ui, |ui| {
-            let n = h.modules.len();
-            for i in 0..n {
-                let id = h.modules[i].id.clone();
-                let (cn, en) = MODULE_NAMES.iter().find(|(m, ..)| *m == id).map(|(_, c, e)| (*c, *e)).unwrap_or((id.as_str(), id.as_str()));
-                ui.checkbox(&mut h.modules[i].on, format!("{cn} / {en}"));
-                let pos = POSITIONS.iter().find(|(p, _)| *p == h.modules[i].pos).map(|(_, n)| *n).unwrap_or("左上");
-                egui::ComboBox::from_id_salt(format!("hud-pos-{id}")).selected_text(pos).width(70.0).show_ui(ui, |ui| {
-                    for (p, name) in POSITIONS {
-                        ui.selectable_value(&mut h.modules[i].pos, p.to_string(), *name);
-                    }
-                });
-                ui.horizontal(|ui| {
-                    if ui.add_enabled(i > 0, egui::Button::new(ph::ARROW_UP).small()).on_hover_text("上移（同一位置内的顺序）").clicked() {
-                        h.modules.swap(i, i - 1);
-                    }
-                    if ui.add_enabled(i + 1 < n, egui::Button::new(ph::ARROW_DOWN).small()).on_hover_text("下移").clicked() {
-                        h.modules.swap(i, i + 1);
-                    }
-                });
-                ui.end_row();
-            }
-        });
-
-        ui.add_space(8.0);
-        ui.label(RichText::new("小工具 / Tools").strong());
-        ui.horizontal(|ui| {
-            ui.label("缩放 Zoom：按住");
-            key_combo(ui, "hud-key-zoom", &mut h.key_zoom);
-            ui.label("倍数");
-            ui.add(egui::Slider::new(&mut h.zoom_factor, 2..=10).suffix("×"));
-        });
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut h.fullbright, "夜视（高亮度）Fullbright");
-            ui.label(weak(t, "游戏内切换"));
-            key_combo(ui, "hud-key-fb", &mut h.key_fullbright);
-        });
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut h.toggle_sprint, "切换疾跑 Toggle sprint");
-            ui.add_space(8.0);
-            ui.checkbox(&mut h.toggle_sneak, "切换潜行 Toggle sneak");
-            ui.label(weak(t, "（按一次疾跑/潜行键开启，再按一次关闭）"));
-        });
-        ui.horizontal(|ui| {
-            ui.label("显示/隐藏 HUD Show/hide");
-            key_combo(ui, "hud-key-hud", &mut h.key_hud);
-        });
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut h.freelook, "自由视角 Freelook：按住");
-            key_combo(ui, "hud-key-fl", &mut h.key_freelook);
-            ui.label(weak(t, "（环顾四周，移动方向不变）"));
-        });
-        ui.checkbox(&mut h.zoom_scroll, "缩放时用滚轮调倍数 / Scroll to zoom");
-        ui.horizontal(|ui| {
-            ui.label("时间 Time");
-            let times = [("off", "不改 / Off"), ("day", "早晨 / Morning"), ("noon", "正午 / Noon"), ("sunset", "黄昏 / Sunset"), ("night", "夜晚 / Night"), ("midnight", "午夜 / Midnight")];
-            let cur = times.iter().find(|(k, _)| *k == h.time).map(|(_, n)| *n).unwrap_or("不改 / Off");
-            egui::ComboBox::from_id_salt("hud-time").selected_text(cur).show_ui(ui, |ui| {
-                for (k, n) in times {
-                    ui.selectable_value(&mut h.time, k.to_string(), n);
-                }
-            });
-            ui.add_space(8.0);
-            ui.label("天气 Weather");
-            let ws = [("off", "不改 / Off"), ("clear", "晴天 / Clear"), ("rain", "下雨 / Rain"), ("thunder", "雷雨 / Thunder")];
-            let cur = ws.iter().find(|(k, _)| *k == h.weather).map(|(_, n)| *n).unwrap_or("不改 / Off");
-            egui::ComboBox::from_id_salt("hud-weather").selected_text(cur).show_ui(ui, |ui| {
-                for (k, n) in ws {
-                    ui.selectable_value(&mut h.weather, k.to_string(), n);
-                }
-            });
-            ui.label(weak(t, "（只改你自己看到的）"));
-        });
-        ui.horizontal(|ui| {
-            ui.label("添加路径点 Add waypoint");
-            key_combo(ui, "hud-key-wp", &mut h.key_waypoint);
-            ui.label(weak(t, "（在当前位置添加，HUD 会显示方向和距离）"));
-        });
-        waypoint_list(ui, t);
-        ui.label(weak(t, "快捷键只在没有打开菜单或聊天框时生效。夜视在打开菜单时会暂时恢复原亮度，所以不会写进游戏设置。部分服务器不允许夜视、缩放等功能，请遵守服务器规则。"));
-        if h != before {
-            save_hud(h);
-        }
-    });
-}
-
-fn waypoint_list(ui: &mut Ui, t: &super::theme::Theme) {
-    let mut list = super::cache::get("waypoints", agent::waypoints);
-    if list.is_empty() {
-        return;
-    }
-    let before = list.clone();
-    egui::CollapsingHeader::new(format!("路径点 / Waypoints（{}）", list.len())).id_salt("hud-wps").show(ui, |ui| {
-        let mut remove = None;
-        egui::Grid::new("hud-wp-grid").num_columns(4).spacing([10.0, 4.0]).show(ui, |ui| {
-            for (i, w) in list.iter_mut().enumerate() {
-                ui.add(egui::TextEdit::singleline(&mut w.name).desired_width(140.0));
-                let world = w.world.strip_prefix("server:").map(|s| format!("服务器 {s}")).or_else(|| w.world.strip_prefix("world:").map(|s| format!("存档 {s}"))).unwrap_or_else(|| w.world.clone());
-                ui.label(weak(t, format!("{world} · {}", w.dim.trim_start_matches("minecraft:"))));
-                ui.label(format!("{}, {}, {}", w.x, w.y, w.z));
-                if ui.small_button(ph::TRASH).on_hover_text("删除").clicked() {
-                    remove = Some(i);
-                }
-                ui.end_row();
-            }
-        });
-        if let Some(i) = remove {
-            list.remove(i);
-        }
-    });
-    if list != before {
-        if let Err(e) = agent::save_waypoints(&list) {
-            crate::core::toast(format!("保存路径点失败：{e}"), ToastKind::Error);
-        }
-        super::cache::invalidate();
-    }
 }
 
 fn ago(ms: u64) -> String {

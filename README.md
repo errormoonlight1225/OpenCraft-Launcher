@@ -27,6 +27,8 @@ Windows · macOS 10.12+ · Linux　|　x64 · arm64
 | **Prism 风格** | **BakaXL 风格** |
 | ![](docs/screenshots/prism.png) | ![](docs/screenshots/bakaxl.png) |
 
+PCL 和 HMCL 首页可以直接切换版本、启动最近玩过的游戏或进入联机与 HUD 设置。四种布局的标题栏都显示启动器版本。
+
 每种布局都有浅色 / 深色 / 跟随系统模式，可以自选主题色和背景图，插件还能注册新的主题。
 
 Prism 布局有自己的「用户界面」设置，和 Prism Launcher 一样分三部分：
@@ -63,17 +65,29 @@ Prism 布局有自己的「用户界面」设置，和 Prism Launcher 一样分�
 - 两种登录方式：注册 OpenCraft 账号，或用启动器里的 Minecraft 账户验证（正版 / 外置登录，走官方的 join / hasJoined 校验，不上传令牌）
 - 服务器程序在 [`server/`](server)，单文件 Node.js，可以自己部署
 
+**陶瓦联机 / Terracotta**（联机 → 陶瓦联机，PCL 布局从「工具 → 大厅」进入）
+
+- 与 OpenCraft 联机独立，可切换中英文，无需登录 OpenCraft。点击「启动陶瓦联机」后，Windows / Linux x64 和 arm64 首次从 GitHub 下载并校验[官方 v0.4.2](https://github.com/burningtnt/Terracotta/releases/tag/v0.4.2)。独立程序也可能打开本地浏览器页面。macOS 请先安装并运行官方同版本服务，再点「连接本机陶瓦」。
+- 房主在单人游戏按 Esc → 对局域网开放，然后点「查找世界并创建」。陶瓦自动选择检测到的第一个世界。把生成的 `U/XXXX-XXXX-XXXX-XXXX` 邀请码私发给朋友。
+- 加入者可以粘贴整条邀请消息，连接成功后复制本机地址，在 Minecraft 多人游戏 → 直接连接中使用。仅支持当前 Scaffolding 邀请码，不支持旧 PCL2CE、TerracottaLegacy 或 OpenCraft 原生房间号。
+- 陶瓦可能使用第三方网络节点。切换页面或关闭启动器不会自动退出房间，请主动关闭房间或退出。陶瓦独立进程可继续运行。
+- **English** — Multiplayer → Terracotta → English. Start the service, open a world to LAN and host, or paste a U/ invite and copy the local address into Direct Connection. Leave the room before quitting.
+
 **OC 远程服务**（设置 → 远程服务）
 
 - 让你玩的服务器通过插件向启动器发指令：读取模组列表、安装 / 停用模组、作弊检测扫描、读取资源包列表，以及启动器插件注册的自定义指令
 - 默认关闭。开启前需要同意[免责声明](docs/OC_REMOTE_DISCLAIMER.md)，并逐项勾选允许的权限；每个服务器第一次发指令时会弹窗询问是否信任，可以随时撤销
 - 服主：在启动器里注册服务器拿到密钥，然后安装 [Paper 插件或 Fabric 服务端模组](server-plugins)，或直接调用 [HTTP API](server/README.md)
 
-**Beta：游戏内功能（类 Lunar Client，中英双语）**（更多 → Beta → 游戏内功能）
+**Beta：游戏内功能（类 Lunar Client，中英双语）**（更多 → Beta → 游戏内 HUD）
 
 和 Lunar 一样不需要模组加载器，启动原版实例时由 OpenCraft Agent 注入，支持原版 1.14.4 到最新版。游戏内文字可选中文、English，或跟随游戏语言。
 
-- **HUD 模块**：帧率、每秒点击（CPS）、按键显示（WASD / 鼠标 / 空格）、坐标与朝向（附带下界 / 主世界换算）、装备耐久（1.20+ 带物品图标）、药水效果与剩余时间、延迟、服务器地址、时钟、移动速度、游戏天数、内存、状态提示；每个模块可以单独开关，放在屏幕六个位置之一并调整顺序
+- **布局与语言**：启用前也能预览。选「生存」「对战」或「极简」，悬停查看各位置的模块，按中英文名称搜索或只显示已启用项。「恢复原布局」可在本次启动器会话内撤销预设。语言选 English 时 HUD 编辑器和游戏提示使用英文，选中文时使用中文，自动模式下编辑器使用中文，游戏内跟随游戏语言。
+- **死亡信息**：选择「生存」预设或单独开启。显示上次死亡的坐标、经过时间，以及能从死亡界面读取的原始消息。同维度显示回程方向与距离，跨维度显示目标维度。仅在客户端内存中记录，重连后清空，不发聊天。开启「本次游戏」可查看追踪时长与死亡次数。关闭 HUD 与工具或同时关闭死亡、生命和本次游戏模块会重置追踪。
+- **高亮与提醒**：准星两侧可加彩色标记。生命条在 25% 及以下标红，受伤后两秒内显示损失值。主手耐久剩余 10% 或更低（或只剩 1 点）时提醒。还有准星所指方块的名称与坐标。物品名、方块名和服务器消息保留游戏提供的语言。
+- **Quick start** — More → Beta → In-game HUD → English. Choose Survival, Combat or Minimal, enable in-game features, then launch vanilla Minecraft. Survival includes last death, return direction, health and durability alerts. Death tracking is local to this connection. The original death message is shown when available.
+- **HUD 模块**：帧率、每秒点击（CPS）、按键显示（WASD / 鼠标 / 空格）、坐标与朝向（附带下界 / 主世界换算）、装备耐久（1.20+ 带物品图标）、药水效果与剩余时间、延迟、服务器地址、时钟、移动速度、游戏天数、内存、状态提示；每个模块可以单独开关，除固定在屏幕中央的准星外，可选七个位置并调整同一位置内的顺序
 - **更多模块**：攻击距离（Reach）、连击数（Combo）、饱和度、弓 / 弩箭矢计数、已启用资源包、目标血量（Target HUD）、顶部指南针、最近的路径点
 - **自由视角**：按住左 Alt 在第三人称环顾四周，松开后视角回到原来的方向，移动方向不受影响
 - **路径点**：按 B 在当前位置添加路径点（按服务器 / 存档、维度分别保存），HUD 显示方向箭头和距离；在启动器里改名、删除
@@ -81,12 +95,15 @@ Prism 布局有自己的「用户界面」设置，和 Prism Launcher 一样分�
 - **小工具**：按住 C 缩放（倍数可调，可以用滚轮继续放大缩小，附带平滑视角）、G 切换夜视（高亮度）、切换疾跑 / 切换潜行、右 Shift 显示 / 隐藏 HUD，快捷键都能改
 - 设置在游戏运行中约 1 秒内生效；夜视在打开菜单时会恢复原亮度，不会写进游戏设置。部分服务器不允许夜视、缩放等功能，请遵守服务器规则
 
-**Beta：OpenCraft Agent**（更多 → Beta，默认关闭，开启前需同意使用须知）
+**Beta：OpenCraft Agent**（更多 → Beta → Agent 与地图下载，默认关闭，开启前需同意使用须知）
 
 像 Lunar 一样不需要模组加载器：启动原版实例时，启动器自动用 `-javaagent` 注入内置的 OpenCraft Agent（[`agent/`](agent)，纯 Java、无依赖），通过 Mojang 官方混淆映射在运行时找到游戏里的类。支持原版 1.14.4 及以上（26.x 起游戏不再混淆，Fabric 等加载器实例也能用）。
 
 - **AI 控制（MCP）**：`opencraft-launcher --mcp` 是一个 stdio [MCP](https://modelcontextprotocol.io) 服务器，AI 客户端可以列出 / 启动实例、截图看画面、读取状态 / 背包 / 箱子 / 聊天 / 附近实体和方块，并像玩家一样操作：按键、转视角、走到坐标、挖方块、右键方块、攻击、切换物品栏、点击界面按钮和物品格、输入文字、发聊天和指令。Agent 只在 127.0.0.1 上监听，并且需要随机令牌
+  - 支持本地 STDIO 的 ChatGPT 桌面端可在「设置 → MCP 服务器」中添加 `opencraft`，命令填启动器完整路径，参数单独填 `--mcp`。保存并重启后用 `/mcp` 检查。[配置说明](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
+  - 网页或云端会话无法直接连接本机 STDIO。请勿将游戏控制端口暴露到公网。使用命令行客户端时，按所用客户端选择一条命令，换成实际路径。
   ```
+  codex mcp add opencraft -- /path/to/opencraft-launcher --mcp
   claude mcp add opencraft -- /path/to/opencraft-launcher --mcp
   ```
 - **F9 地图下载**（1.18 及以上）：单人和服务器里都能用。按 F9 开始，客户端加载过的区块会连同箱子等容器里的物品（需要打开过）一起记录，再按 F9 或断开连接时保存为单人存档（虚空世界，不会生成新地形）。请先取得服主许可

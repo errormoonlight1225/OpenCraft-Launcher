@@ -1087,12 +1087,17 @@ impl App {
 
     /* ---------------- overlays ---------------- */
     fn draw_tasks(&mut self, ctx: &egui::Context) {
-        let list = tasks::list();
+        let update = core::selfupdate::state();
+        let mut list = tasks::list();
+        // The update has its own compact progress and cancellation controls.
+        if let Some(task) = &update.task {
+            list.retain(|item| item.id != task.id);
+        }
         if list.is_empty() {
             return;
         }
         let t = self.theme.clone();
-        egui::Area::new(egui::Id::unique("tasks")).anchor(Align2::LEFT_BOTTOM, Vec2::new(14.0, -14.0)).order(egui::Order::Foreground).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("tasks")).anchor(Align2::LEFT_BOTTOM, Vec2::new(14.0, if update.background { -82.0 } else { -14.0 })).order(egui::Order::Foreground).show(ctx, |ui| {
             egui::Frame::popup(ui.style()).fill(ui.visuals().window_fill).corner_radius(t.radius.max(4)).inner_margin(12).show(ui, |ui| {
                 ui.set_width(300.0);
                 ui.label(RichText::new(format!("{}  任务", ph::LIST_CHECKS)).strong());

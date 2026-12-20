@@ -41,6 +41,13 @@ Prism 布局有自己的「用户界面」设置，和 Prism Launcher 一样分�
 | --- | --- |
 | ![](docs/screenshots/prism-dark-cat.png) | ![](docs/screenshots/prism-custom.png) |
 
+**从 PCL CE / HMCL 迁移**
+
+在「版本选择」或「设置 → 游戏文件夹」找到「从 PCL CE / HMCL 迁移」。退出正在运行的游戏，选择可信的原启动器目录或 `.minecraft`，预览文件数、占用空间和跳过列表，再点「复制并导入」。Linux 上可输入已挂载的 Windows 目录路径。每次会在 OpenCraft 数据目录的 `imports` 下新建一个独立副本并切换到它。多个自定义游戏目录请逐个选择。如希望直接共用原文件，可使用「添加文件夹」。
+
+- 可复制版本、依赖库、资源、公共和隔离存档、模组与配置、资源包、光影、截图、服务器列表和游戏选项。按目录内容识别隔离，转换部分 PCL 的 `PCL/Setup.ini` 与 HMCL 的 `hmclversion.cfg` 设置。
+- 跳过已知登录文件、私钥、符号链接、日志和不兼容的启动器配置。正版账号需重新登录。不会同步原启动器的全局界面、Java 路径、启动脚本或账号状态。第三方模组配置可能含私人信息，跨系统模组可能要换成对应系统的版本。
+
 **游戏**
 
 - 下载任意正式版 / 快照 / 远古版本，**内置** Fabric、Quilt、Forge、NeoForge 安装（不需要插件）
@@ -67,6 +74,8 @@ Prism 布局有自己的「用户界面」设置，和 Prism Launcher 一样分�
 
 **陶瓦联机 / Terracotta**（联机 → 陶瓦联机，PCL 布局从「工具 → 大厅」进入）
 
+![](docs/screenshots/terracotta.png)
+
 - 与 OpenCraft 联机独立，可切换中英文，无需登录 OpenCraft。点击「启动陶瓦联机」后，Windows / Linux x64 和 arm64 首次从 GitHub 下载并校验[官方 v0.4.2](https://github.com/burningtnt/Terracotta/releases/tag/v0.4.2)。独立程序也可能打开本地浏览器页面。macOS 请先安装并运行官方同版本服务，再点「连接本机陶瓦」。
 - 房主在单人游戏按 Esc → 对局域网开放，然后点「查找世界并创建」。陶瓦自动选择检测到的第一个世界。把生成的 `U/XXXX-XXXX-XXXX-XXXX` 邀请码私发给朋友。
 - 加入者可以粘贴整条邀请消息，连接成功后复制本机地址，在 Minecraft 多人游戏 → 直接连接中使用。仅支持当前 Scaffolding 邀请码，不支持旧 PCL2CE、TerracottaLegacy 或 OpenCraft 原生房间号。
@@ -80,6 +89,8 @@ Prism 布局有自己的「用户界面」设置，和 Prism Launcher 一样分�
 - 服主：在启动器里注册服务器拿到密钥，然后安装 [Paper 插件或 Fabric 服务端模组](server-plugins)，或直接调用 [HTTP API](server/README.md)
 
 **Beta：游戏内功能（类 Lunar Client，中英双语）**（更多 → Beta → 游戏内 HUD）
+
+![](docs/screenshots/hud.png)
 
 和 Lunar 一样不需要模组加载器，启动原版实例时由 OpenCraft Agent 注入，支持原版 1.14.4 到最新版。游戏内文字可选中文、English，或跟随游戏语言。
 
@@ -100,12 +111,14 @@ Prism 布局有自己的「用户界面」设置，和 Prism Launcher 一样分�
 像 Lunar 一样不需要模组加载器：启动原版实例时，启动器自动用 `-javaagent` 注入内置的 OpenCraft Agent（[`agent/`](agent)，纯 Java、无依赖），通过 Mojang 官方混淆映射在运行时找到游戏里的类。支持原版 1.14.4 及以上（26.x 起游戏不再混淆，Fabric 等加载器实例也能用）。
 
 - **AI 控制（MCP）**：`opencraft-launcher --mcp` 是一个 stdio [MCP](https://modelcontextprotocol.io) 服务器，AI 客户端可以列出 / 启动实例、截图看画面、读取状态 / 背包 / 箱子 / 聊天 / 附近实体和方块，并像玩家一样操作：按键、转视角、走到坐标、挖方块、右键方块、攻击、切换物品栏、点击界面按钮和物品格、输入文字、发聊天和指令。Agent 只在 127.0.0.1 上监听，并且需要随机令牌
+  - 开启后点「一键复制给 AI」，将连接说明粘贴到同一台电脑上的 AI 客户端。说明包括本机路径、配置命令和只读检查步骤，不含令牌。
   - 支持本地 STDIO 的 ChatGPT 桌面端可在「设置 → MCP 服务器」中添加 `opencraft`，命令填启动器完整路径，参数单独填 `--mcp`。保存并重启后用 `/mcp` 检查。[配置说明](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
   - 网页或云端会话无法直接连接本机 STDIO。请勿将游戏控制端口暴露到公网。使用命令行客户端时，按所用客户端选择一条命令，换成实际路径。
   ```
   codex mcp add opencraft -- /path/to/opencraft-launcher --mcp
   claude mcp add opencraft -- /path/to/opencraft-launcher --mcp
   ```
+  - `read_chat` / `send_chat` / `run_command` 可读写游戏聊天和执行有权限的游戏指令。用 `list_keybinds` 查找模组注册的好友、语音或聊天按键，再用 `press_key` 操作。用 `get_screen`、`scroll_screen`、`type_text` 操作游戏界面。按住说话需要用户明确同意，音频由语音模组处理。Discord 互通依赖已配置的桥接。自绘界面或直接读取物理键盘的模组可能无法操作。
 - **F9 地图下载**（1.18 及以上）：单人和服务器里都能用。按 F9 开始，客户端加载过的区块会连同箱子等容器里的物品（需要打开过）一起记录，再按 F9 或断开连接时保存为单人存档（虚空世界，不会生成新地形）。请先取得服主许可
 
 **Beta：服务器地图下载（模组版）**
@@ -120,7 +133,7 @@ Prism 布局有自己的「用户界面」设置，和 Prism Launcher 一样分�
 - 插件商店：官方源在本仓库 [`plugin-source/`](plugin-source)，也可以添加第三方源
 - 本地安装文件夹、.zip 或 .ocplugin
 
-**自动更新**：像 PCL / HMCL 一样，下载并校验新版后原地替换启动器、自动重启。每种布局用自己的更新界面；设置 → 关于 → 软件更新 可以选更新通道和自动更新方式。只从本项目官方 GitHub 发布获取，必须通过 SHA-256 校验，游戏服务器和插件无法触发或替换安装包。
+**自动更新**：从本项目 GitHub 发布直接下载，中断时尝试续传，校验 SHA-256 后才能安装。下载弹窗可点「后台下载」或按 Esc，左下角保留进度，点击可恢复详情。弹窗和左下角都可「取消下载」。完成或失败会提示，可自行选择重启安装。「设置 → 关于 → 软件更新」可选测试版通道或退出时自动安装。
 
 **多个游戏文件夹**：像 PCL / HMCL 一样添加已有的 `.minecraft`（或者包含它的便携目录），在版本选择、设置 → 游戏文件夹、Prism 的「文件夹」菜单里切换；也可以把文件夹直接拖进窗口。
 

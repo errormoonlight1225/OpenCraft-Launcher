@@ -255,7 +255,7 @@ fn backup_name(target: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// Download (multi-threaded), verify and stage the update next to the
+/// Download directly from GitHub, verify and stage the update next to the
 /// launcher. Nothing is replaced yet.
 pub fn prepare(rel: &Release, task: Option<&Task>) -> Result<Prepared> {
     let asset = rel.asset.as_ref().ok_or("没有适用于当前平台的安装包")?;
@@ -270,12 +270,9 @@ pub fn prepare(rel: &Release, task: Option<&Task>) -> Result<Prepared> {
         staging_name(&target)
     };
     let _ = std::fs::remove_file(&dl);
-    let mut d = net::Download::new(asset.url.clone(), dl.clone());
-    if asset.size > 0 {
-        d.size = Some(asset.size);
-    }
-    net::download(&d, task)?;
+    net::download_update(&asset.url, &dl, asset.size, task)?;
     if let Some(t) = task {
+        t.check()?;
         t.stage("校验");
     }
     let got = {
@@ -551,9 +548,10 @@ pub struct UpdateState {
     /// Show the layout's update prompt (launch check / menu check), not just
     /// the status on the settings page.
     pub prompt: bool,
+    pub background: bool,
 }
 
-static STATE: std::sync::Mutex<UpdateState> = std::sync::Mutex::new(UpdateState { phase: Phase::Idle, release: None, task: None, prepared: None, auto: false, dismissed: false, prompt: false });
+static STATE: std::sync::Mutex<UpdateState> = std::sync::Mutex::new(UpdateState { phase: Phase::Idle, release: None, task: None, prepared: None, auto: false, dismissed: false, prompt: false, background: false });
 static EXIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn state() -> UpdateState {
@@ -570,8 +568,35 @@ pub fn exit_requested() -> bool {
     EXIT.load(std::sync::atomic::Ordering::SeqCst)
 }
 
+pub fn background() {
+    set(|s| { if !s.dismissed && s.task.is_some() { s.background = true; } });
+}
+
+pub fn show_details() {
+    set(|s| {
+        s.background = false;
+        s.dismissed = false;
+        s.auto = false;
+        s.prompt = true;
+    });
+}
+
+pub fn cancel_download() {
+    let mut s = STATE.lock().unwrap();
+    if s.phase != Phase::Downloading { return; }
+    if let Some(task) = &s.task {
+        task.cancel();
+        super::tasks::dismiss(task.id);
+    }
+    s.phase = Phase::Available;
+    s.background = false;
+    s.dismissed = true;
+    drop(s);
+    super::toast("已取消更新下载", super::ToastKind::Info);
+}
+
 pub fn dismiss() {
-    set(|s| s.dismissed = true);
+    set(|s| { s.dismissed = true; s.background = false; });
 }
 
 /// Prism's 「跳过此版本」.
@@ -585,12 +610,17 @@ pub fn skip_version() {
 /// Check the feed in the background. `auto` = launched at start-up (silent on
 /// errors, honours 跳过此版本); `prompt` = pop the layout's update prompt.
 pub fn start_check(auto: bool, prompt: bool) {
-    let busy = matches!(state().phase, Phase::Checking | Phase::Downloading);
+    let st = state();
+    let busy = matches!(st.phase, Phase::Checking | Phase::Downloading) || st.task.is_some_and(|t| !t.state().done);
     if busy {
         return;
     }
     set(|s| {
         s.phase = Phase::Checking;
+        s.background = false;
+        s.task = None;
+        s.release = None;
+        s.prepared = None;
         s.auto = auto;
         s.prompt = prompt;
         s.dismissed = false;
@@ -615,35 +645,56 @@ pub fn start_check(auto: bool, prompt: bool) {
     });
 }
 
-/// Download + verify the available release (multi-threaded).
+/// Register the task under the state lock before the worker can finish.
 pub fn start_download() {
-    let st = state();
-    let Some(rel) = st.release.clone() else { return };
-    if matches!(st.phase, Phase::Downloading | Phase::Ready) {
+    let mut s = STATE.lock().unwrap();
+    let Some(rel) = s.release.clone() else { return };
+    if !matches!(s.phase, Phase::Available | Phase::Failed(_)) { return; }
+    if s.task.as_ref().is_some_and(|t| !t.state().done) {
+        super::toast("正在结束上次下载，请稍后重试", super::ToastKind::Info);
         return;
     }
-    let task = super::tasks::spawn(format!("下载启动器更新 {}", rel.version), move |t| {
+    s.phase = Phase::Downloading;
+    s.background = !s.prompt || s.dismissed
+        || (s.auto && matches!(super::config::get().update_mode.as_str(), "download" | "install_on_exit"));
+    s.dismissed = false;
+    s.prepared = None;
+    s.task = Some(super::tasks::spawn(format!("下载启动器更新 {}", rel.version), move |t| {
         t.stage("下载");
-        match prepare(&rel, Some(t)) {
+        let result = prepare(&rel, Some(t));
+        let mut s = STATE.lock().unwrap();
+        if t.cancelled() {
+            // Even a cancellation during verification must not arm an install.
+            if let Ok(p) = result {
+                remove_any(&p.source);
+            }
+            return Ok(());
+        }
+        let notify = s.background;
+        let result = match result {
             Ok(p) => {
-                set(|s| {
-                    s.phase = Phase::Ready;
-                    s.prepared = Some(p);
-                    s.dismissed = false;
-                });
+                s.phase = Phase::Ready;
+                s.prepared = Some(p);
+                s.dismissed = false;
+                if notify {
+                    super::toast(format!("{} 已下载并校验，点击左下角查看更新", rel.version), super::ToastKind::Success);
+                }
                 Ok(())
             }
             Err(e) => {
-                let msg = e.0.clone();
-                set(|s| s.phase = Phase::Failed(msg));
+                s.phase = Phase::Failed(e.0.clone());
+                if notify {
+                    super::toast("更新下载失败，可在左下角查看详情并重试", super::ToastKind::Error);
+                }
                 Err(e)
             }
-        }
-    });
-    set(|s| {
-        s.phase = Phase::Downloading;
-        s.task = Some(task);
-    });
+        };
+        drop(s);
+        super::request_repaint();
+        result
+    }));
+    drop(s);
+    super::request_repaint();
 }
 
 /// 重启安装: swap in the prepared build and restart. On success the window closes.

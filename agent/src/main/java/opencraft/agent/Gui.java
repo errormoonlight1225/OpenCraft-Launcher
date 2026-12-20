@@ -146,11 +146,26 @@ final class Gui {
             click(screen, b[0] + b[2] / 2.0, b[1] + b[3] / 2.0, 0);
             return Json.obj("clicked", l, "screen_now", screen() == null ? null : Game.screenName(screen()));
         }
-        if ("click_screen".equals(cmd)) {
+        if ("click_screen".equals(cmd) || "scroll_screen".equals(cmd)) {
             need(screen);
             double s = guiScale();
-            int button = "right".equals(Game.text(a, "button", "left")) ? 1 : 0;
-            click(screen, Game.num(a, "x", null).doubleValue() / s, Game.num(a, "y", null).doubleValue() / s, button);
+            // MCP can return a downscaled screenshot. Widget coordinates from
+            // get_screen already use original pixels and need no correction.
+            if (a.containsKey("image_width")) {
+                double width = Game.num(a, "image_width", null).doubleValue();
+                if (!(width > 0)) throw new IllegalArgumentException("image_width must be positive");
+                s *= width / R.d(R.call(Game.window(), "getWidth"));
+            }
+            double x = Game.num(a, "x", null).doubleValue() / s;
+            double y = Game.num(a, "y", null).doubleValue() / s;
+            if ("scroll_screen".equals(cmd)) {
+                double amount = Game.num(a, "amount", null).doubleValue();
+                if (R.tryCall(screen, "mouseScrolled", x, y, 0.0, amount) == R.MISSING)
+                    R.call(screen, "mouseScrolled", x, y, amount);
+            } else {
+                int button = "right".equals(Game.text(a, "button", "left")) ? 1 : 0;
+                click(screen, x, y, button);
+            }
             return Json.obj("screen_now", screen() == null ? null : Game.screenName(screen()));
         }
         if ("type_text".equals(cmd)) {
@@ -162,6 +177,10 @@ final class Gui {
                 Object w = find(screen, q);
                 if (R.isA(w, "net.minecraft.client.gui.components.EditBox")) {
                     R.call(w, "setValue", text);
+                    if (Game.bool(a, "enter", false) && screen == screen()) {
+                        R.tryCall(screen, "setFocused", w);
+                        key(screen, GLFW_ENTER);
+                    }
                     return "ok";
                 }
                 int[] b = bounds(w);

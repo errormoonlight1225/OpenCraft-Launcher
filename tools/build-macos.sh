@@ -6,12 +6,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 VERSION=$(grep -A3 'macro_rules! ocl_version' src/main.rs | grep -oE '"[^"]+"' | tr -d '"')
-# Beta builds prioritize iteration speed. Avoid whole-graph ThinLTO for both
-# slices, retaining optimized release code and the stable channel's profile.
-if [[ "$VERSION" == *-beta* ]]; then
-  export CARGO_PROFILE_RELEASE_LTO=false
-fi
-
+# Keep the release profile consistent with the cached dependencies. Changing
+# LTO here after the Actions cache restore rebuilds both complete graphs.
 for target in x86_64-apple-darwin aarch64-apple-darwin; do
   deployment=11.0
   if [[ "$target" == x86_64-* ]]; then deployment=10.12; fi

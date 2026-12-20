@@ -142,9 +142,55 @@ final class Game {
         WorldCapture.tick();
     }
 
+    // Only resolve bindings exposed by the game's Controls menu. MCP input must
+    // never be used as a reflective field name on Options.
+    private static final String BINDING = "binding:";
+
+    static Map<String, Object> bindings(Object opts) {
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        Object keys = R.tryGet(opts, "keyMappings");
+        if (keys instanceof Object[]) keys = java.util.Arrays.asList((Object[]) keys);
+        if (!(keys instanceof Iterable)) return out;
+        // Reuse built-in names so a single key cannot be held twice.
+        Map<Object, String> fields = new java.util.IdentityHashMap<Object, String>();
+        for (String field : KEYS.values()) {
+            Object km = keyMapping(opts, field);
+            if (km != null) fields.put(km, field);
+        }
+        for (Object km : (Iterable<?>) keys) {
+            if (km == null) continue;
+            Object id = R.tryCall(km, "getName");
+            if (!(id instanceof String)) id = R.tryGet(km, "name");
+            if (!(id instanceof String)) id = R.tryCall(km, "getId");
+            if (!(id instanceof String) || ((String) id).isEmpty()) continue;
+            String field = fields.containsKey(km) ? fields.get(km) : BINDING + id;
+            out.put(field, km);
+        }
+        return out;
+    }
+
+    static List<Object> listBindings(Object opts, String query) {
+        List<Object> out = new ArrayList<Object>();
+        String search = query.toLowerCase(java.util.Locale.ROOT);
+        for (Map.Entry<String, Object> entry : bindings(opts).entrySet()) {
+            String key = entry.getKey();
+            for (Map.Entry<String, String> alias : KEYS.entrySet()) {
+                if (alias.getValue().equals(key)) key = alias.getKey();
+            }
+            Object km = entry.getValue();
+            String label = Hud.label(km);
+            if (!(key + " " + label).toLowerCase(java.util.Locale.ROOT).contains(search)) continue;
+            out.add(Json.obj("key", key, "bound_to", label, "held_by_agent", held.containsKey(entry.getKey())));
+        }
+        return out;
+    }
+
     static Object keyMapping(Object opts, String name) {
+        if (name.startsWith(BINDING)) return bindings(opts).get(name);
         if (name.startsWith("keyHotbarSlots.")) {
-            Object[] arr = (Object[]) R.get(opts, "keyHotbarSlots");
+            Object slots = R.tryGet(opts, "keyHotbarSlots");
+            if (!(slots instanceof Object[])) return null;
+            Object[] arr = (Object[]) slots;
             int i = Integer.parseInt(name.substring("keyHotbarSlots.".length()));
             return i >= 0 && i < arr.length ? arr[i] : null;
         }
@@ -168,6 +214,9 @@ final class Game {
         KEYS.put("use", "keyUse");
         KEYS.put("drop", "keyDrop");
         KEYS.put("inventory", "keyInventory");
+        KEYS.put("chat", "keyChat");
+        KEYS.put("command", "keyCommand");
+        KEYS.put("social", "keySocialInteractions");
         KEYS.put("swap_hands", "keySwapOffhand");
         KEYS.put("pick_block", "keyPickItem");
         KEYS.put("player_list", "keyPlayerList");
@@ -177,6 +226,7 @@ final class Game {
     }
 
     static String keyField(String name) {
+        if (name.startsWith(BINDING) && name.length() > BINDING.length()) return name;
         String f = KEYS.get(name);
         if (f == null) throw new IllegalArgumentException("unknown key '" + name + "', use one of " + KEYS.keySet());
         return f;
@@ -270,12 +320,13 @@ final class Game {
         return l;
     }
 
-    private static Object mainCommand(String cmd, Map<String, Object> a) throws Exception {
+    static Object mainCommand(String cmd, Map<String, Object> a) throws Exception {
         if ("state".equals(cmd)) return state();
         if ("inventory".equals(cmd)) return inventory();
         if ("screen".equals(cmd)) return screen(bool(a, "all", false));
         if ("click_slot".equals(cmd)) return clickSlot(a);
         if ("close_screen".equals(cmd)) return closeScreen();
+        if ("bindings".equals(cmd)) return listBindings(R.get(Agent.mc, "options"), text(a, "query", ""));
         if ("key".equals(cmd)) return key(a);
         if ("release_all".equals(cmd)) {
             releaseAll();
@@ -319,7 +370,7 @@ final class Game {
             return "ok";
         }
         if ("click_widget".equals(cmd) || "click_screen".equals(cmd) || "type_text".equals(cmd) || "screen_key".equals(cmd)
-                || "pause_menu".equals(cmd)) return Gui.command(cmd, a);
+                || "scroll_screen".equals(cmd) || "pause_menu".equals(cmd)) return Gui.command(cmd, a);
         if ("message".equals(cmd)) {
             toast(text(a, "text", null));
             return "ok";

@@ -404,6 +404,85 @@ fn fetch_to(url: &str, path: &Path, size_hint: Option<u64>, task: Option<&Task>,
     finish(&part)
 }
 
+/// GitHub release assets redirect to a CDN. Start with one ordinary GET so
+/// opening multiple connections and waiting on the slowest range cannot stall
+/// small launcher updates. Keep the prefix across retries within this task.
+/// The caller verifies the complete file against the release's SHA-256.
+pub(super) fn download_update(url: &str, path: &Path, size: u64, task: Option<&Task>) -> Result<()> {
+    let part = part_path(path);
+    let result = (|| {
+        let mut out = std::io::BufWriter::with_capacity(1 << 18, std::fs::File::create(&part)?);
+        let mut prog = Progress::new(task, None, size);
+        let mut offset = 0;
+        for attempt in 0..3 {
+            if let Some(t) = task {
+                t.check()?;
+                if attempt > 0 {
+                    t.detail(format!("连接中断，正在重试 {attempt}/2"));
+                }
+            }
+            let transfer = (|| -> Result<()> {
+                let mut req = agent().get(url).header("Accept-Encoding", "identity");
+                if offset > 0 {
+                    req = req.header("Range", &format!("bytes={offset}-{}", size - 1));
+                }
+                let mut res = req.config()
+                    .timeout_connect(Some(Duration::from_secs(8)))
+                    .timeout_recv_response(Some(Duration::from_secs(12)))
+                    .timeout_per_read(Some(Duration::from_secs(8)))
+                    .build().call()?;
+                match res.status().as_u16() {
+                    200 => {
+                        if offset > 0 {
+                            use std::io::Seek;
+                            out.rewind()?;
+                            out.get_ref().set_len(0)?;
+                            offset = 0;
+                            prog = Progress::new(task, None, size);
+                        }
+                    }
+                    206 if offset > 0 => {
+                        let want = format!("bytes {offset}-{}/{size}", size - 1);
+                        if res.headers().get("content-range").and_then(|v| v.to_str().ok()) != Some(want.as_str()) {
+                            return Err("服务器返回的续传范围不正确".into());
+                        }
+                    }
+                    code => return Err(format!("GitHub 下载失败 HTTP {code}").into()),
+                }
+                let got = pump(&mut res.body_mut().as_reader(), &mut out, &prog, (size > 0).then_some(size - offset))?;
+                if size > 0 && got + offset != size {
+                    return Err("更新下载中断".into());
+                }
+                Ok(())
+            })();
+            out.flush()?;
+            if let Some(t) = task { t.check()?; }
+            match transfer {
+                Ok(()) => {
+                    drop(out);
+                    std::fs::rename(&part, path)?;
+                    return Ok(());
+                }
+                Err(e) if attempt == 2 => return Err(e),
+                Err(_) => {
+                    offset = out.get_ref().metadata()?.len();
+                    if size == 0 || offset >= size {
+                        use std::io::Seek;
+                        out.rewind()?;
+                        out.get_ref().set_len(0)?;
+                        offset = 0;
+                        prog = Progress::new(task, None, size);
+                    }
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+            }
+        }
+        unreachable!()
+    })();
+    if result.is_err() { let _ = std::fs::remove_file(&part); }
+    result
+}
+
 /// Download one file (mirrors, retries, sha1 verification).
 pub fn download(d: &Download, task: Option<&Task>) -> Result<()> {
     download_counted(d, task, None)
@@ -539,6 +618,49 @@ mod segment_tests {
 
     fn sample() -> Arc<Vec<u8>> {
         Arc::new((0..(9 << 20) + 12345).map(|i: usize| (i.wrapping_mul(2654435761) >> 13) as u8).collect())
+    }
+
+    #[test]
+    fn update_uses_one_get_and_resumes_interrupted_streams() {
+        let data = sample();
+        let path = std::env::temp_dir().join(format!("ocl-update-{}", std::process::id()));
+        let (url, count, ranged) = serve(data.clone(), true);
+        download_update(&url, &path, data.len() as u64, None).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), *data);
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        assert_eq!(ranged.load(Ordering::SeqCst), 0);
+        std::fs::remove_file(&path).unwrap();
+
+        for resume in [true, false] {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/file", l.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                for second in [false, true] {
+                    let (mut s, _) = l.accept().unwrap();
+                    let mut request = String::new();
+                    for line in BufReader::new(&s).lines() {
+                        let line = line.unwrap();
+                        if line.is_empty() { break; }
+                        request.push_str(&line.to_lowercase());
+                    }
+                    if second {
+                        assert!(request.contains("range: bytes=3-5"));
+                    }
+                    let response = if !second {
+                        "200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nabc"
+                    } else if resume {
+                        "206 Partial Content\r\nContent-Length: 3\r\nContent-Range: bytes 3-5/6\r\nConnection: close\r\n\r\ndef"
+                    } else {
+                        "200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nabcdef"
+                    };
+                    write!(s, "HTTP/1.1 {response}").unwrap();
+                }
+            });
+            download_update(&url, &path, 6, None).unwrap();
+            server.join().unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), b"abcdef");
+            std::fs::remove_file(&path).unwrap();
+        }
     }
 
     #[test]

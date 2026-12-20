@@ -210,8 +210,9 @@ fn pcl(app: &mut App, ui: &mut Ui) {
     if app.home.kind_pick.is_some() && acc.as_ref().map(|a| a.kind == "offline").unwrap_or(false) {
         app.home.kind_pick = None;
     }
+    let controls_bottom = side.bottom() - if core::selfupdate::state().background { 52. } else { 0. };
     // Centre the profile between account types and the fixed launch controls.
-    let cy = (py + 32.0 + side.bottom() - 148.0) * 0.5;
+    let cy = (py + 32.0 + controls_bottom - 148.0) * 0.5;
     let face = Rect::from_center_size(egui::pos2(side.center().x, cy - 48.0), Vec2::splat(68.0));
     ui.painter().rect_filled(face.expand(9.0), 14.0, t.accent.gamma_multiply(0.10));
     let mut s = ui.new_child(egui::UiBuilder::new().max_rect(face));
@@ -297,7 +298,7 @@ fn pcl(app: &mut App, ui: &mut Ui) {
         app.go(Page::Accounts);
     }
     // Keep the primary action visible even at the minimum window height.
-    let bottom = Rect::from_min_max(egui::pos2(inner.left(), side.bottom() - 148.0), egui::pos2(inner.right(), side.bottom() - 24.0));
+    let bottom = Rect::from_min_max(egui::pos2(inner.left(), controls_bottom - 148.0), egui::pos2(inner.right(), controls_bottom - 24.0));
     let running = inst.as_ref().and_then(|i| running_of(&i.id)).is_some();
     let lr = Rect::from_min_size(bottom.min, Vec2::new(bottom.width(), 66.0));
     let resp = ui.interact(lr, ui.scope_id().with("pcl-launch"), Sense::click());

@@ -2,7 +2,7 @@
 //! - PCL: 设置 → 软件更新 page + a PCL-style message box (PCL CE's
 //!   PageSetupUpdate texts: 下载并安装 / 重启安装, 更新通道, 自动更新设置).
 //! - HMCL: the 「发现更新：x / 点击此处进行升级」 bubble at the top right of
-//!   the main page → 更新日志 dialog → download → restarts by itself.
+//!   the main page → 更新日志 dialog → download → confirm restart.
 //! - Prism: the 「有可用更新」 dialog (跳过此版本 / 稍后提醒 / 安装更新).
 //! - BakaXL: a Metro banner across the top of the window.
 
@@ -88,9 +88,12 @@ pub fn settings_page(app: &mut App, ui: &mut Ui) {
             ui.horizontal(|ui| {
                 match st.phase {
                     Phase::Available | Phase::Failed(_) if st.release.as_ref().is_some_and(|r| r.asset.is_some()) => {
-                        if accent_button(ui, &t, "下载并安装").clicked() {
+                        if accent_button(ui, &t, "下载更新").clicked() {
                             su::start_download();
                         }
+                    }
+                    Phase::Downloading => {
+                        if ui.button("取消下载").clicked() { su::cancel_download(); }
                     }
                     Phase::Ready => {
                         if accent_button(ui, &t, "重启安装").clicked() {
@@ -109,7 +112,7 @@ pub fn settings_page(app: &mut App, ui: &mut Ui) {
                     }
                 }
             });
-            ui.label(weak(&t, "只从本项目官方 GitHub 发布获取更新，多线程下载并经 SHA-256 校验后替换启动器，完成后自动重启。服务器和插件无法触发更新。"));
+            ui.label(weak(&t, "从本项目 GitHub 发布直接下载，中断时尝试续传。通过 SHA-256 校验后可重启安装。"));
         });
         if let Some(r) = &st.release {
             section(ui, &t, "关于此更新", |ui| {
@@ -145,6 +148,47 @@ fn accent_button(ui: &mut Ui, t: &super::theme::Theme, text: &str) -> egui::Resp
 
 /* ---------------- prompts ---------------- */
 
+/// A compact task stays available after the normal task list expires.
+fn background(app: &mut App, ctx: &egui::Context, st: &su::UpdateState, rel: &su::Release) {
+    let t = app.theme.clone();
+    let progress = su::progress().unwrap_or_default();
+    let (label, color) = match st.phase {
+        Phase::Downloading => {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            let pct = progress.0.map(|p| format!("{:.0}%", p * 100.)).unwrap_or_else(|| "处理中".to_owned());
+            (format!("{}  更新下载  {pct}", ph::DOWNLOAD_SIMPLE), t.accent)
+        }
+        Phase::Ready => (format!("{}  已就绪  {}", ph::CHECK_CIRCLE, rel.version), t.success),
+        Phase::Failed(_) => (format!("{}  更新失败 · 查看详情", ph::WARNING), t.danger),
+        _ => return,
+    };
+    egui::Area::new(egui::Id::unique("update-background"))
+        .anchor(Align2::LEFT_BOTTOM, Vec2::new(16., -9.))
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).fill(t.panel).inner_margin(8).corner_radius(8).show(ui, |ui| {
+                ui.set_width(242.);
+                ui.horizontal(|ui| {
+                    if ui.link(RichText::new(label).color(color).strong()).on_hover_text("查看更新详情").clicked() {
+                        su::show_details();
+                        app.update_dialog = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if st.phase == Phase::Downloading {
+                            if ui.small_button("取消下载").clicked() { su::cancel_download(); }
+                        } else if ui.small_button(ph::X).clicked() {
+                            su::dismiss();
+                        }
+                    });
+                });
+                if st.phase == Phase::Downloading {
+                    ui.add(egui::ProgressBar::new(progress.0.unwrap_or_default()).desired_height(4.).animate(progress.0.is_none()).fill(t.accent))
+                        .on_hover_text(progress.1);
+                }
+            });
+        });
+}
+
 /// Draw the layout's update prompt, if any. Called once per frame.
 pub fn overlay(app: &mut App, ctx: &egui::Context) {
     let st = su::state();
@@ -165,22 +209,51 @@ pub fn overlay(app: &mut App, ctx: &egui::Context) {
         }
     }
     let Some(rel) = st.release.clone() else { return };
+    if st.dismissed { app.update_dialog = false; return; }
+    if st.background {
+        app.update_dialog = false;
+        background(app, ctx, &st, &rel);
+        return;
+    }
     let mode = config::get().update_mode;
     // 自动下载并安装更新 installs on exit without asking.
-    if mode == "install_on_exit" && st.prompt && !matches!(st.phase, Phase::Failed(_)) {
+    if mode == "install_on_exit" && st.auto && st.prompt && !matches!(st.phase, Phase::Failed(_)) {
         return;
     }
-    // 自动下载并提示更新: stay quiet until the download is ready (PCL CE).
-    if st.auto && mode == "download" && st.phase == Phase::Downloading && app.theme.layout != Layout::Hmcl {
+    if !st.prompt {
         return;
     }
-    let active = matches!(st.phase, Phase::Available | Phase::Downloading | Phase::Ready | Phase::Failed(_));
-    if !active {
+    // Use one progress dialog across layouts. Closing it never cancels the
+    // transfer, and reopening after completion never initiates a restart.
+    if st.phase == Phase::Downloading {
+        let r = egui::Modal::new(egui::Id::unique("update-progress")).show(ctx, |ui| {
+            ui.set_width(420.);
+            ui.label(RichText::new(format!("正在下载 Open Craft Launcher {}", rel.version)).strong().size(16.));
+            ui.add_space(10.);
+            progress_bar(ui, &app.theme);
+            ui.add_space(8.);
+            ui.horizontal(|ui| {
+                if ui.button("取消下载").clicked() {
+                    app.update_dialog = false;
+                    su::cancel_download();
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if accent_button(ui, &app.theme, "后台下载").clicked() {
+                        su::background();
+                    }
+                });
+            });
+        });
+        if r.should_close() { su::background(); }
+        return;
+    }
+    if st.phase == Phase::Ready {
+        app.update_dialog = false;
+        pcl(app, ctx, &st, &rel);
         return;
     }
     match app.theme.layout {
         Layout::Hmcl => hmcl(app, ctx, &st, &rel),
-        _ if !st.prompt || st.dismissed => {}
         Layout::Pcl => pcl(app, ctx, &st, &rel),
         Layout::Prism => prism(app, ctx, &st, &rel),
         Layout::Baka => baka(app, ctx, &st, &rel),
@@ -211,7 +284,7 @@ fn pcl(app: &mut App, ctx: &egui::Context, st: &su::UpdateState, rel: &su::Relea
         }
         ui.add_space(6.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("取消").clicked() {
+            if ui.button(if st.phase == Phase::Ready { "稍后安装" } else { "取消" }).clicked() {
                 su::dismiss();
             }
             match st.phase {
@@ -222,7 +295,7 @@ fn pcl(app: &mut App, ctx: &egui::Context, st: &su::UpdateState, rel: &su::Relea
                 }
                 Phase::Downloading => {}
                 _ => {
-                    if accent_button(ui, &t, "下载并安装").clicked() {
+                    if accent_button(ui, &t, "下载更新").clicked() {
                         su::start_download();
                     }
                 }
@@ -238,14 +311,9 @@ fn pcl(app: &mut App, ctx: &egui::Context, st: &su::UpdateState, rel: &su::Relea
 }
 
 /// HMCL: top-right bubble on the main page; clicking opens the upgrade dialog.
-/// After the download HMCL restarts straight away, so do we.
 fn hmcl(app: &mut App, ctx: &egui::Context, st: &su::UpdateState, rel: &su::Release) {
     let t = app.theme.clone();
-    if st.phase == Phase::Ready && app.update_dialog {
-        su::install_now();
-        return;
-    }
-    if !st.dismissed && app.page == Page::Home && !app.update_dialog {
+    if app.page == Page::Home && !app.update_dialog {
         let screen = ctx.content_rect();
         let pos = egui::pos2(screen.right() - 230.0 - 16.0, screen.top() + 40.0 + 16.0);
         egui::Area::new(egui::Id::unique("hmcl-update-bubble")).order(egui::Order::Foreground).fixed_pos(pos).show(ctx, |ui| {
@@ -271,12 +339,6 @@ fn hmcl(app: &mut App, ctx: &egui::Context, st: &su::UpdateState, rel: &su::Rele
     }
     let r = egui::Modal::new(egui::Id::unique("upd-hmcl")).show(ctx, |ui| {
         ui.set_width(460.0);
-        if st.phase == Phase::Downloading {
-            ui.label(RichText::new("正在下载").size(16.0).strong());
-            ui.add_space(6.0);
-            progress_bar(ui, &t);
-            return;
-        }
         ui.label(RichText::new("更新日志").size(16.0).strong());
         ui.add_space(6.0);
         notes_box(ui, &su::notes_text(rel), 260.0);
@@ -306,18 +368,8 @@ fn hmcl(app: &mut App, ctx: &egui::Context, st: &su::UpdateState, rel: &su::Rele
 /// Prism: 「有可用更新」 (UpdateAvailableDialog), then a progress dialog.
 fn prism(app: &mut App, ctx: &egui::Context, st: &su::UpdateState, rel: &su::Release) {
     let t = app.theme.clone();
-    if st.phase == Phase::Ready {
-        su::install_now();
-        return;
-    }
     egui::Modal::new(egui::Id::unique("upd-prism")).show(ctx, |ui| {
         ui.set_width(480.0);
-        if st.phase == Phase::Downloading {
-            ui.label(RichText::new(format!("正在下载 Open Craft Launcher {}", rel.version)).strong());
-            ui.add_space(6.0);
-            progress_bar(ui, &t);
-            return;
-        }
         ui.label(RichText::new("Open Craft Launcher 有新版本可用！").size(16.0).strong());
         ui.add_space(4.0);
         ui.label(format!("版本 {} 已发布，你现在使用的是 {}。要现在下载吗？", rel.version, core::VERSION));
@@ -362,12 +414,6 @@ fn baka(app: &mut App, ctx: &egui::Context, st: &su::UpdateState, rel: &su::Rele
                     };
                     ui.label(RichText::new(head).size(18.0).color(t.accent_text));
                     match &st.phase {
-                        Phase::Downloading => {
-                            let (p, d) = su::progress().unwrap_or((None, String::new()));
-                            ui.add(egui::ProgressBar::new(p.unwrap_or(0.0)).desired_width(320.0).fill(t.accent_text).animate(p.is_none()));
-                            ui.label(RichText::new(d).size(12.0).color(t.accent_text));
-                            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
-                        }
                         Phase::Failed(e) => {
                             ui.label(RichText::new(e).size(12.0).color(t.accent_text));
                         }
@@ -378,21 +424,11 @@ fn baka(app: &mut App, ctx: &egui::Context, st: &su::UpdateState, rel: &su::Rele
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let flat = |s: &str| egui::Button::new(RichText::new(s).color(t.accent_text)).fill(Color32::TRANSPARENT).stroke(Stroke::new(2.0, t.accent_text)).corner_radius(0);
-                    if st.phase != Phase::Downloading && ui.add(flat("以后再说")).clicked() {
+                    if ui.add(flat("以后再说")).clicked() {
                         su::dismiss();
                     }
-                    match st.phase {
-                        Phase::Ready => {
-                            if ui.add(flat("重启以完成更新")).clicked() {
-                                su::install_now();
-                            }
-                        }
-                        Phase::Downloading => {}
-                        _ => {
-                            if ui.add(flat("立即更新")).clicked() {
-                                su::start_download();
-                            }
-                        }
+                    if ui.add(flat("立即更新")).clicked() {
+                        su::start_download();
                     }
                 });
             });

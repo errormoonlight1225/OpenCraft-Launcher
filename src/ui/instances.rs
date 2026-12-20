@@ -17,6 +17,7 @@ pub struct State {
     manifest_base: String,
     import_path: String,
     dir_path: String,
+    migration: Async<Option<core::migration::Plan>>,
     java_list: Async<Vec<core::java::JavaInfo>>,
 }
 
@@ -172,6 +173,54 @@ pub fn gamedir_bar(app: &mut App, ui: &mut Ui) {
             app.instances.dir_path.clear();
         }
     });
+    ui.separator();
+    let st = &mut app.instances;
+    st.migration.poll();
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("从 PCL CE / HMCL 迁移").strong());
+        if ui.add_enabled(!st.migration.busy, egui::Button::new("选择目录并预览…")).clicked() {
+            st.migration.value = None;
+            st.migration.start(|| {
+                let selected = pollster::block_on(rfd::AsyncFileDialog::new()
+                    .set_title("选择原启动器目录或 .minecraft").pick_folder());
+                let Some(selected) = selected else { return Ok(None) };
+                core::migration::scan(selected.path()).map(Some).map_err(|e| e.0)
+            });
+        }
+        if !st.dir_path.trim().is_empty() && !st.migration.busy && ui.button("预览上方路径").clicked() {
+            let path = std::path::PathBuf::from(st.dir_path.trim().trim_matches('"'));
+            st.migration.value = None;
+            st.migration.start(move || core::migration::scan(&path).map(Some).map_err(|e| e.0));
+        }
+    });
+    ui.label(weak(&t, "复制版本、存档、模组、资源包、服务器列表与游戏设置到新目录，保留原文件。也可先在上方输入路径。"));
+    if st.migration.busy { spinner_label(ui, "正在读取游戏目录…"); }
+    if let Some(err) = st.migration.err() { ui.colored_label(t.danger, err); }
+    if let Some(Some(plan)) = st.migration.ok() {
+        ui.label(format!("{}  ·  {} 个版本  ·  {} 个文件  ·  {:.1} MiB", plan.source.display(), plan.versions.len(), plan.files.len(), plan.bytes as f64 / 1048576.));
+        ui.label(weak(&t, format!("完成后切换到 {} 下的新目录。账号需重新登录。请先退出游戏，只导入可信版本，模组配置可能含私人信息。", core::paths::data().join("imports").display())));
+        ui.collapsing(format!("查看版本和跳过项（{}）", plan.skipped.len()), |ui| {
+            ui.label(plan.versions.join(" · "));
+            ui.label(weak(&t, "跳过登录文件、链接、缓存及无法转换的启动器配置。"));
+            egui::ScrollArea::vertical().max_height(110.).show_rows(ui, 18., plan.skipped.len(), |ui, range| {
+                for i in range { ui.label(plan.skipped[i].display().to_string()); }
+            });
+        });
+        ui.horizontal_wrapped(|ui| {
+            if primary(ui, &t, "复制并导入").clicked() {
+                if let Some(Ok(Some(plan))) = st.migration.value.take() {
+                    tasks::spawn("导入 PCL CE / HMCL 游戏数据", move |task| {
+                        let n = plan.versions.len();
+                        task.stage("复制文件");
+                        let dest = plan.import(task)?;
+                        core::toast(format!("已导入 {n} 个版本，已切换到 {}", dest.display()), ToastKind::Success);
+                        Ok(())
+                    });
+                }
+            }
+            if ui.button("取消").clicked() { st.migration.value = None; }
+        });
+    }
 }
 
 fn import_mrpack(p: std::path::PathBuf) {

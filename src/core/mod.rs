@@ -10,6 +10,7 @@ pub mod instances;
 pub mod java;
 pub mod launch;
 pub mod loaders;
+pub mod migration;
 pub mod modrinth;
 pub mod net;
 pub mod paths;

@@ -15,6 +15,8 @@ Windows · macOS 10.12+ · Linux　|　x64 · arm64
 
 ![](docs/screenshots/pcl.png)
 
+## 这份readme.md由早期编写,GPT经常不更新,可能较旧
+
 ## 特性
 
 **四种界面布局**：启动器的整体结构（导航、首页、页面切换方式）会跟着布局一起变，而不只是换颜色。

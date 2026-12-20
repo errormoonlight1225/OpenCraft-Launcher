@@ -3,6 +3,7 @@
 pub mod accounts;
 pub mod agent;
 pub mod config;
+pub mod gamedirs;
 pub mod hooks;
 pub mod install;
 pub mod instances;

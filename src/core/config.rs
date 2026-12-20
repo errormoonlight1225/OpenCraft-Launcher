@@ -6,6 +6,13 @@ use std::sync::{OnceLock, RwLock};
 pub const OFFICIAL_SOURCE: &str = "https://raw.githubusercontent.com/errormoonlight1225/OpenCraft-Launcher/main/plugin-source/index.json";
 pub const OFFICIAL_SOURCE_CDN: &str = "https://cdn.jsdelivr.net/gh/errormoonlight1225/OpenCraft-Launcher@main/plugin-source/index.json";
 
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct GameDir {
+    pub name: String,
+    pub path: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -18,6 +25,8 @@ pub struct Config {
     pub accent: Option<String>,
     pub native_titlebar: bool,
     pub game_dir: String,
+    /// Game folders added by the user (see core::gamedirs).
+    pub game_dirs: Vec<GameDir>,
     pub java_path: String,
     pub java_auto_download: bool,
     /// 0 = automatic
@@ -264,6 +273,7 @@ impl Default for Config {
             accent: None,
             native_titlebar: false,
             game_dir: String::new(),
+            game_dirs: Vec::new(),
             java_path: String::new(),
             java_auto_download: true,
             memory_mb: 0,

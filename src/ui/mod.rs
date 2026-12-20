@@ -430,6 +430,20 @@ impl eframe::App for App {
             self.back();
         }
 
+        // Game folder added from the picker thread, or a folder dropped on the
+        // window (anywhere but 百宝箱, whose avatar generator takes drops).
+        if core::gamedirs::take_changed() {
+            self.home.dirty = true;
+            cache::invalidate();
+        }
+        let toolbox = self.page == Page::More && self.more.sub == more::Sub::Toolbox;
+        if !toolbox {
+            let dirs: Vec<std::path::PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| p.is_dir()).collect());
+            for d in dirs {
+                instances::add_gamedir(self, &d);
+            }
+        }
+
         let full = ui.max_rect();
         let mut root = ui.new_child(egui::UiBuilder::new().max_rect(full));
         self.paint_background(&mut root, full);
@@ -437,8 +451,17 @@ impl eframe::App for App {
         // 「千万别点」: transform the page itself (input follows the transform).
         // Set every frame, so it always returns to identity when the prank ends.
         let page_tf = more::prank_transform(&self.prank, self.frame_time, full);
-        let mut ui2 = root.new_child(egui::UiBuilder::new().max_rect(full).layer_id(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("page"))));
-        ctx.set_transform_layer(ui2.layer_id(), page_tf);
+        // Only use a separate (transformed) layer while the prank runs: egui's
+        // ScrollArea takes the mouse wheel only when the pointer's top *area*
+        // is its own layer, and a bare layer is not an area, so on it the
+        // wheel would scroll nothing.
+        let mut ui2 = if page_tf == egui::emath::TSTransform::IDENTITY {
+            root.new_child(egui::UiBuilder::new().max_rect(full).id_salt("page"))
+        } else {
+            let u = root.new_child(egui::UiBuilder::new().max_rect(full).id_salt("page").layer_id(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("page"))));
+            ctx.set_transform_layer(u.layer_id(), page_tf);
+            u
+        };
         match self.theme.layout {
             Layout::Pcl => self.layout_pcl(&mut ui2),
             Layout::Hmcl => self.layout_hmcl(&mut ui2),
@@ -901,6 +924,17 @@ impl App {
                     core::paths::open_path(&path);
                 }
             }
+            ui.separator();
+            ui.label(RichText::new("切换游戏文件夹").small().color(t.weak));
+            for d in core::gamedirs::all() {
+                let on = core::gamedirs::is_current(&d.path);
+                if ui.selectable_label(on, format!("{}  {}", if on { ph::CHECK } else { " " }, d.name)).on_hover_text(d.path.display().to_string()).clicked() && !on {
+                    core::gamedirs::select(&d.path);
+                }
+            }
+            if ui.button(format!("{}  添加游戏文件夹…", ph::FOLDER_PLUS)).clicked() {
+                core::gamedirs::pick_and_add();
+            }
         });
         if tool(&mut tbu, ph::GEAR_SIX, Color32::from_rgb(0x5d, 0x6d, 0x7e), "设置", pg == Page::Settings, false).clicked() {
             self.toggle(Page::Settings);
@@ -913,16 +947,25 @@ impl App {
                 self.toggle(p);
             }
         }
+        // Beta (游戏内功能 / OpenCraft Agent / 地图下载): Prism has no 更多 page in its toolbar.
+        let beta_on = pg == Page::More && self.more.sub == more::Sub::Beta;
+        if tool(&mut tbu, ph::FLASK, Color32::from_rgb(0xe6, 0x7e, 0x22), "Beta", beta_on, false).clicked() {
+            if beta_on {
+                self.toggle(Page::More);
+            } else {
+                self.open_more(more::Sub::Beta);
+            }
+        }
         for (p, id, title, _) in crate::plugins::pages() {
             let page = Page::Plugin(p, id);
             if tool(&mut tbu, ph::PLUG, t.accent, &title, pg == page, false).clicked() {
                 self.toggle(page);
             }
         }
-        let hr = tool(&mut tbu, ph::QUESTION, Color32::from_rgb(0x34, 0x98, 0xdb), "帮助", pg == Page::More, true);
+        let hr = tool(&mut tbu, ph::QUESTION, Color32::from_rgb(0x34, 0x98, 0xdb), "帮助", pg == Page::More && self.more.sub != more::Sub::Beta, true);
         let mut help_go = None;
         egui::Popup::menu(&hr).show(|ui| {
-            for (i, (icon, label)) in [(ph::TOOLBOX, "百宝箱"), (ph::LIGHTBULB, "你知道吗"), (ph::TERMINAL_WINDOW, "查看日志"), (ph::ARROW_CIRCLE_UP, "检查更新"), (ph::INFO, "关于 / 系统信息")].into_iter().enumerate() {
+            for (i, (icon, label)) in [(ph::TOOLBOX, "百宝箱"), (ph::LIGHTBULB, "你知道吗"), (ph::TERMINAL_WINDOW, "查看日志"), (ph::ARROW_CIRCLE_UP, "检查更新"), (ph::INFO, "关于 / 系统信息"), (ph::FLASK, "Beta 测试版功能")].into_iter().enumerate() {
                 if ui.button(format!("{icon}  {label}")).clicked() {
                     help_go = Some(i);
                 }
@@ -933,6 +976,7 @@ impl App {
             Some(1) => self.open_more(more::Sub::Tips),
             Some(2) => self.open_logs(None),
             Some(3) => core::selfupdate::start_check(false, true),
+            Some(5) => self.open_more(more::Sub::Beta),
             Some(_) => {
                 self.settings.tab = settings::TAB_ABOUT;
                 self.go(Page::Settings);

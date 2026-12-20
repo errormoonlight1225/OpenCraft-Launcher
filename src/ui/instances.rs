@@ -16,6 +16,7 @@ pub struct State {
     sync_url: String,
     manifest_base: String,
     import_path: String,
+    dir_path: String,
     java_list: Async<Vec<core::java::JavaInfo>>,
 }
 
@@ -38,6 +39,7 @@ pub fn show_list(app: &mut App, ui: &mut Ui) {
                 app.home.dirty = true;
             }
         });
+        card(ui, &t, |ui| gamedir_bar(app, ui));
         // .mrpack import
         card(ui, &t, |ui| {
             ui.horizontal(|ui| {
@@ -106,6 +108,68 @@ pub fn show_list(app: &mut App, ui: &mut Ui) {
                 }
                 _ => {}
             }
+        }
+    });
+}
+
+pub fn add_gamedir(app: &mut App, p: &std::path::Path) {
+    match core::gamedirs::add(p) {
+        Ok(d) => {
+            app.home.dirty = true;
+            super::cache::invalidate();
+            core::toast(format!("已添加并切换到游戏文件夹：{}", d.display()), ToastKind::Success);
+        }
+        Err(e) => core::toast(e, ToastKind::Error),
+    }
+}
+
+/// 游戏文件夹: switch between `.minecraft` folders, add one (picker, typed
+/// path or a folder dropped on the window), remove a user-added one.
+pub fn gamedir_bar(app: &mut App, ui: &mut Ui) {
+    let t = app.theme.clone();
+    let dirs = core::gamedirs::all();
+    let cur = dirs.iter().find(|d| core::gamedirs::is_current(&d.path)).cloned();
+    ui.horizontal_wrapped(|ui| {
+        ui.label(format!("{}  游戏文件夹", ph::FOLDER_SIMPLE));
+        let text = cur.as_ref().map(|d| d.name.clone()).unwrap_or_default();
+        let mut pick = None;
+        egui::ComboBox::from_id_salt("gamedir").selected_text(text).width(220.0).show_ui(ui, |ui| {
+            for d in &dirs {
+                let on = cur.as_ref() == Some(d);
+                if ui.selectable_label(on, &d.name).on_hover_text(d.path.display().to_string()).clicked() && !on {
+                    pick = Some(d.path.clone());
+                }
+            }
+        });
+        if let Some(p) = pick {
+            core::gamedirs::select(&p);
+            app.home.dirty = true;
+            super::cache::invalidate();
+        }
+        if ui.button(format!("{}  添加文件夹…", ph::FOLDER_PLUS)).on_hover_text("选择一个 .minecraft 文件夹，或者包含 .minecraft 的文件夹（PCL / HMCL 的便携目录）。也可以直接把文件夹拖进窗口").clicked() {
+            core::gamedirs::pick_and_add();
+        }
+        if ui.button(format!("{}  打开", ph::FOLDER_OPEN)).clicked() {
+            core::paths::open_path(&core::paths::ensure(core::paths::game()));
+        }
+        if let Some(d) = cur.as_ref().filter(|d| d.custom) {
+            if ui.button(format!("{}  从列表移除", ph::X)).on_hover_text("只从列表中移除，不会删除文件").clicked() {
+                core::gamedirs::remove(&d.path);
+                app.home.dirty = true;
+                super::cache::invalidate();
+            }
+        }
+    });
+    if let Some(d) = &cur {
+        ui.label(weak(&t, d.path.display().to_string()));
+    }
+    ui.horizontal(|ui| {
+        let r = ui.add(egui::TextEdit::singleline(&mut app.instances.dir_path).hint_text("或输入文件夹路径").desired_width(320.0));
+        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if (ui.button("添加").clicked() || enter) && !app.instances.dir_path.trim().is_empty() {
+            let p = std::path::PathBuf::from(app.instances.dir_path.trim().trim_matches('"'));
+            add_gamedir(app, &p);
+            app.instances.dir_path.clear();
         }
     });
 }

@@ -11,7 +11,6 @@ use egui_phosphor::regular as ph;
 pub struct State {
     pub tab: usize,
     javas: Async<Vec<core::java::JavaInfo>>,
-    game_dir: Option<String>,
 }
 
 impl State {
@@ -127,30 +126,17 @@ fn game(app: &mut App, ui: &mut Ui) {
             });
             ui.checkbox(&mut c.version_isolation, "原版实例也启用版本隔离");
         });
-        section(ui, &t, "游戏目录", |ui| {
-            let gd = app.settings.game_dir.get_or_insert_with(|| c.game_dir.clone());
+        section(ui, &t, "游戏文件夹", |ui| {
+            super::instances::gamedir_bar(app, ui);
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(gd).hint_text(paths::data().join(".minecraft").display().to_string()).desired_width(380.0));
-                if ui.button("应用").clicked() {
-                    c.game_dir = gd.trim().to_string();
-                    app.home.dirty = true;
-                }
-            });
-            ui.horizontal(|ui| {
-                if ui.button("使用启动器目录").clicked() {
-                    c.game_dir.clear();
-                    *gd = String::new();
-                    app.home.dirty = true;
-                }
                 if ui.button("使用官方启动器的 .minecraft").clicked() {
-                    c.game_dir = paths::official_game_dir().display().to_string();
-                    *gd = c.game_dir.clone();
-                    app.home.dirty = true;
-                }
-                if ui.button(format!("{}  打开", ph::FOLDER)).clicked() {
-                    paths::open_path(&paths::game());
+                    super::instances::add_gamedir(app, &paths::official_game_dir());
                 }
             });
+            // gamedir_bar writes the config itself: keep this copy in step.
+            let now = config::get();
+            c.game_dir = now.game_dir;
+            c.game_dirs = now.game_dirs;
         });
     });
     if serde_json::to_string(&c).unwrap() != before {

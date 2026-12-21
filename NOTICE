@@ -22,3 +22,7 @@ GNU AGPL v3.0 or later, with the exception described in the upstream README.
 OpenCraft communicates with the unmodified standalone application over local
 HTTP. The upstream binary is downloaded separately or installed by the user.
 License: https://github.com/burningtnt/Terracotta/blob/v0.4.2/LICENSE
+
+The Linux AppImage embeds uruntime v0.8.5 (SquashFS lite, extraction mode).
+https://github.com/VHSgunzo/uruntime/tree/v0.8.5
+Copyright (c) 2026 VHSgunzo. MIT license, see assets/linux/LICENSE-uruntime.

@@ -430,6 +430,29 @@ fn relaunch(target: &Path, args: &[std::ffi::OsString]) {
     }
 }
 
+// In an extracted AppImage current_exe() is the inner binary. The pinned
+// runtime supervises it directly. Verify the actual parent executable as
+// well as both paths so forged APPIMAGE/APPDIR values alone cannot authorize
+// copying a different file.
+#[cfg(target_os = "linux")]
+fn running_staged_appimage(me: &Path, source: &Path, target: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    let Some(dir) = std::env::var_os("APPDIR") else { return false };
+    let inner = PathBuf::from(dir).join("usr/bin/opencraft-launcher");
+    if staging_name(target) != source
+        || appimage_path().as_deref() != Some(source)
+        || inner.canonicalize().ok().as_deref() != Some(me)
+    {
+        return false;
+    }
+    let parent = format!("/proc/{}/exe", unsafe { libc::getppid() });
+    match (source.symlink_metadata(), std::fs::metadata(parent)) {
+        (Ok(file), Ok(runtime)) => file.is_file() && file.dev() == runtime.dev() && file.ino() == runtime.ino(),
+        _ => false,
+    }
+}
+
 /// Entry point of the new build started with
 /// `--apply-update <old pid> <target> <source> <restart 0|1>`.
 pub fn apply_helper(args: &[String]) -> Option<i32> {
@@ -439,11 +462,13 @@ pub fn apply_helper(args: &[String]) -> Option<i32> {
     };
     let (target, source) = (PathBuf::from(target), PathBuf::from(source));
     // Only ever swap in *this* program: the running exe must be the source
-    // (or live inside the source .app). Stops the flag from being used to
+    // (or live inside the source .app or AppImage). Stops the flag from being used to
     // copy arbitrary files around.
     let me = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
     let src = source.canonicalize().ok();
     let ok = match (&me, &src) {
+        #[cfg(target_os = "linux")]
+        (Some(me), Some(src)) if src == &source && running_staged_appimage(me, src, &target) => true,
         (Some(me), Some(src)) => me == src || (src.is_dir() && me.starts_with(src)),
         _ => false,
     };

@@ -119,22 +119,9 @@ jobs:
           dpkg-deb --build --root-owner-group "$DEB" "dist/OpenCraftLauncher-${{ matrix.name }}.deb"
 
           # ---- .AppImage --------------------------------------------------
-          APPDIR=OpenCraftLauncher.AppDir
-          rm -rf "$APPDIR"
-          install -Dm755 "$BIN" "$APPDIR/usr/bin/opencraft-launcher"
-          install -Dm644 assets/linux/opencraft-launcher.desktop "$APPDIR/opencraft-launcher.desktop"
-          install -Dm644 assets/icon.png "$APPDIR/opencraft-launcher.png"
-          install -Dm644 assets/icon.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/opencraft-launcher.png"
-          cat > "$APPDIR/AppRun" <<'EOF'
-          #!/bin/sh
-          HERE="$(dirname "$(readlink -f "$0")")"
-          exec "$HERE/usr/bin/opencraft-launcher" "$@"
-          EOF
-          chmod +x "$APPDIR/AppRun"
-          TOOL=appimagetool-${APPIMAGE_ARCH}.AppImage
-          curl -fsSL -o "$TOOL" "https://github.com/AppImage/appimagetool/releases/download/continuous/${TOOL}"
-          chmod +x "$TOOL"
-          ARCH=${APPIMAGE_ARCH} "./$TOOL" --appimage-extract-and-run "$APPDIR" "dist/OpenCraftLauncher-${{ matrix.name }}.AppImage"
+          IMAGE="dist/OpenCraftLauncher-${{ matrix.name }}.AppImage"
+          tools/build-appimage.sh "$APPIMAGE_ARCH" "$BIN" "$IMAGE"
+          tools/test-appimage.sh "$IMAGE" "$VERSION"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}

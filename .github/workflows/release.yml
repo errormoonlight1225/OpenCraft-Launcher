@@ -112,8 +112,8 @@ jobs:
           Recommends: libgl1, libx11-6, libxcursor1, libxi6, libxrandr2, libxkbcommon0, libwayland-client0
           Maintainer: OpenCraft Launcher <opencraft@users.noreply.github.com>
           Description: Minecraft launcher with Lua plugins
-           Open Craft Launcher is a cross-platform Minecraft launcher with four UI
-           layouts, built-in mod loaders, Modrinth content, Lua plugins and the
+           Open Craft Launcher is a cross-platform Minecraft launcher with five UI
+           layouts, built-in mod loaders, Modrinth and CurseForge content, Lua plugins and the
            OpenCraft network.
           EOF
           dpkg-deb --build --root-owner-group "$DEB" "dist/OpenCraftLauncher-${{ matrix.name }}.deb"

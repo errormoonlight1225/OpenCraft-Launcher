@@ -7,6 +7,7 @@ mod update;
 mod beta;
 mod download;
 mod home;
+mod opencraft;
 mod instances;
 mod more;
 mod netpage;
@@ -415,6 +416,9 @@ impl eframe::App for App {
         let running = tasks::running();
         if running != self.cache_tasks || self.page != self.cache_page {
             cache::invalidate();
+            if running < self.cache_tasks {
+                self.home.dirty = true;
+            }
             self.cache_tasks = running;
             self.cache_page = self.page.clone();
         }
@@ -435,6 +439,9 @@ impl eframe::App for App {
         if core::gamedirs::take_changed() {
             self.home.dirty = true;
             cache::invalidate();
+        }
+        if matches!(self.page, Page::Home | Page::Download | Page::Instances) {
+            instances::handle_pack_drop(self, &ctx);
         }
         let toolbox = self.page == Page::More && self.more.sub == more::Sub::Toolbox;
         if !toolbox {
@@ -463,6 +470,7 @@ impl eframe::App for App {
             u
         };
         match self.theme.layout {
+            Layout::OpenCraft => opencraft::shell(self, &mut ui2),
             Layout::Pcl => self.layout_pcl(&mut ui2),
             Layout::Hmcl => self.layout_hmcl(&mut ui2),
             Layout::Prism => self.layout_prism(&mut ui2),
@@ -530,6 +538,7 @@ impl App {
             }
         }
         match t.layout {
+            Layout::OpenCraft => gradient_diag(ui, rect, t.bg, t.bg2),
             Layout::Pcl => {
                 gradient_diag(ui, rect, t.bg, t.bg2);
                 if !t.dark {
@@ -571,7 +580,7 @@ impl App {
         if config::get().native_titlebar {
             return;
         }
-        let resp = ui.interact(rect, ui.scope_id().with("titlebar"), Sense::click_and_drag());
+        let resp = ui.interact(rect, ui.scope_id().with(("titlebar", rect.left().to_bits())), Sense::click_and_drag());
         if resp.double_clicked() {
             let max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
@@ -1334,6 +1343,7 @@ pub fn tabbed_groups(theme: &Theme, ui: &mut Ui, id: &str, tabs: &[(&str, &str)]
     let t = theme.clone();
     let full = ui.max_rect();
     match t.layout {
+        Layout::OpenCraft => opencraft::tabs(ui, &t, id, tabs, current, body),
         Layout::Baka => {
             // Pivot headers
             let head = Rect::from_min_size(full.min + Vec2::new(30.0, 0.0), Vec2::new(full.width() - 30.0, 40.0));

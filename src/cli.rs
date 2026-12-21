@@ -50,7 +50,7 @@ where
 pub fn main(args: &[String]) -> Option<i32> {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "Open Craft Launcher {}\n\n  --list\n  --install <mc> [--loader fabric|quilt|forge|neoforge] [--loader-version V] [--name N]\n  --launch <instance> [--offline PLAYER] [--server host:port]\n  --sync <instance>\n  --install-plugin <file.ocplugin|folder>\n  --make-sync-manifest <server dir> [--folders mods,config] [--base-url URL] [--minecraft V] [--server host:port] [--name N]\n  --remote-session <instance> --address host:port [--player P] [--net-server URL] [--trust]\n  --net-login (--net-user U --net-pass P [--net-register] | --net-mc [account id]) [--net-server URL]\n  --net-host <mc port> [--room-name N] [--password P] [--net-server URL] [login options]\n  --net-join <room code> [--password P] [--net-server URL] [login options]\n  --check-update [--pre]        check the official releases for a newer version\n  --self-update [--pre]         download the matching verified package (does not run it)\n  --version",
+            "Open Craft Launcher {}\n\n  --list\n  --import-pack <pack.mrpack|pack.zip> [--name N]\n  --export-pack <instance>\n  --install <mc> [--loader fabric|quilt|forge|neoforge] [--loader-version V] [--name N]\n  --launch <instance> [--offline PLAYER] [--server host:port]\n  --sync <instance>\n  --install-plugin <file.ocplugin|folder>\n  --make-sync-manifest <server dir> [--folders mods,config] [--base-url URL] [--minecraft V] [--server host:port] [--name N]\n  --remote-session <instance> --address host:port [--player P] [--net-server URL] [--trust]\n  --net-login (--net-user U --net-pass P [--net-register] | --net-mc [account id]) [--net-server URL]\n  --net-host <mc port> [--room-name N] [--password P] [--net-server URL] [login options]\n  --net-join <room code> [--password P] [--net-server URL] [login options]\n  --check-update [--pre]        check the official releases for a newer version\n  --self-update [--pre]         download the matching verified package (does not run it)\n  --version",
             core::VERSION
         );
         return Some(0);
@@ -63,6 +63,25 @@ pub fn main(args: &[String]) -> Option<i32> {
     }
     if args.iter().any(|a| a == "--check-update" || a == "--self-update") {
         return Some(self_update(args));
+    }
+    if let Some(path) = arg(args, "--import-pack") {
+        let name = arg(args, "--name").unwrap_or_default();
+        let ok = run("导入整合包", move |task| {
+            println!("{}", core::packs::install(std::path::Path::new(&path), &name, task)?);
+            Ok(())
+        });
+        return Some(if ok { 0 } else { 1 });
+    }
+    if let Some(id) = arg(args, "--export-pack") {
+        let ok = run("导出整合包", move |task| {
+            if !instances::valid_name(&id) {
+                return Err("无效的实例名".into());
+            }
+            let inst = instances::load(&id).ok_or("实例不存在")?;
+            println!("{}", core::packs::export(&inst, task)?.0.display());
+            Ok(())
+        });
+        return Some(if ok { 0 } else { 1 });
     }
     if let Some(mc) = arg(args, "--install") {
         let loader = arg(args, "--loader").unwrap_or_else(|| "vanilla".into());

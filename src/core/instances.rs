@@ -162,20 +162,9 @@ pub fn valid_name(name: &str) -> bool {
     !name.trim().is_empty() && !name.chars().any(|c| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')) && name != "." && name != ".."
 }
 
-/// Create an instance named `name` from an installed version `base` (copying
-/// its JSON with a new id, inheriting from the vanilla version).
-pub fn create_from(base_id: &str, name: &str) -> Result<String> {
-    if !valid_name(name) {
-        return Err("实例名称无效".into());
-    }
-    if base_id == name {
-        return Ok(name.to_string());
-    }
-    if paths::version_json(name).exists() {
-        return Err(format!("已存在名为 {name} 的实例").into());
-    }
+pub(super) fn profile_for(base_id: &str, name: &str) -> Result<Value> {
     let mut v = versions::get_version_json(base_id)?;
-    let o = v.as_object_mut().unwrap();
+    let o = v.as_object_mut().ok_or("游戏版本信息无效")?;
     if o.get("inheritsFrom").is_none() {
         // Vanilla: inherit from it instead of copying, so the jar is shared.
         let mut child = serde_json::Map::new();
@@ -190,6 +179,22 @@ pub fn create_from(base_id: &str, name: &str) -> Result<String> {
         // Keep the jar of the parent chain.
         o.remove("jar");
     }
+    Ok(v)
+}
+
+/// Create an instance named `name` from an installed version `base` (copying
+/// its JSON with a new id, inheriting from the vanilla version).
+pub fn create_from(base_id: &str, name: &str) -> Result<String> {
+    if !valid_name(name) {
+        return Err("实例名称无效".into());
+    }
+    if base_id == name {
+        return Ok(name.to_string());
+    }
+    if paths::version_json(name).exists() {
+        return Err(format!("已存在名为 {name} 的实例").into());
+    }
+    let v = profile_for(base_id, name)?;
     let is_loader_copy = v.get("inheritsFrom").is_some() && v["id"] == name && base_id != name;
     versions::save_version_json(&v)?;
     // The loader's own version folder (e.g. "fabric-loader-0.16-1.21") is just

@@ -1,6 +1,6 @@
 //! Modrinth: search mods / modpacks / resource packs / shaders, install them.
 
-use super::{instances, loaders, net, paths, sync, versions, Result, Task};
+use super::{instances, net, paths, Result, Task};
 use serde_json::Value;
 
 const API: &str = "https://api.modrinth.com/v2";
@@ -135,50 +135,4 @@ pub fn install_into(inst_id: &str, kind: &str, v: &ProjectVersion, with_deps: bo
         }
     }
     net::download_all(items, task)
-}
-
-/// Create a new instance from a .mrpack file.
-pub fn install_mrpack(file: &std::path::Path, name: &str, task: &Task) -> Result<String> {
-    task.stage("读取整合包");
-    let (index, overrides) = sync::read_mrpack(file)?;
-    let deps = &index["dependencies"];
-    let mc = deps["minecraft"].as_str().ok_or("整合包缺少 Minecraft 版本")?.to_string();
-    let (loader, lv) = if let Some(v) = deps["fabric-loader"].as_str() {
-        ("fabric", v)
-    } else if let Some(v) = deps["quilt-loader"].as_str() {
-        ("quilt", v)
-    } else if let Some(v) = deps["neoforge"].as_str() {
-        ("neoforge", v)
-    } else if let Some(v) = deps["forge"].as_str() {
-        ("forge", v)
-    } else {
-        ("vanilla", "")
-    };
-    let name = if name.trim().is_empty() { index["name"].as_str().unwrap_or("Modpack").to_string() } else { name.trim().to_string() };
-    let base = if loader == "vanilla" {
-        versions::get_version_json(&mc)?;
-        mc.clone()
-    } else {
-        let full = match loader {
-            "forge" => format!("{mc}-{lv}"),
-            "neoforge" if mc == "1.20.1" => format!("1.20.1-{lv}"),
-            _ => lv.to_string(),
-        };
-        loaders::install_loader(loader, &mc, &loaders::LoaderVersion { version: lv.to_string(), stable: true, full }, Some(task))?
-    };
-    let id = instances::create_from(&base, &name)?;
-    instances::update(&id, |s| s.isolation = Some(true))?;
-    let dir = paths::version_dir(&id);
-    task.stage("下载整合包文件");
-    let items: Vec<net::Download> = sync::mrpack_files(&index).into_iter().filter_map(|(p, u, sha1, size)| paths::safe_join(&dir, &p).map(|t| net::Download { url: u, path: t, sha1, size })).collect();
-    net::download_all(items, Some(task))?;
-    for (p, data) in overrides {
-        if let Some(t) = paths::safe_join(&dir, &p) {
-            if let Some(pp) = t.parent() {
-                std::fs::create_dir_all(pp)?;
-            }
-            std::fs::write(t, data)?;
-        }
-    }
-    Ok(id)
 }

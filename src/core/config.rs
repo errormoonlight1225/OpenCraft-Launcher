@@ -16,7 +16,7 @@ pub struct GameDir {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    /// Layout: pcl | hmcl | prism | bakaxl (or a plugin theme id)
+    /// Layout: opencraft | pcl | hmcl | prism | bakaxl (or a plugin theme id)
     pub layout: String,
     /// Theme id (layout preset or plugin theme)
     pub theme: String,
@@ -273,8 +273,8 @@ impl Default for NetworkConfig {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            layout: "pcl".into(),
-            theme: "pcl".into(),
+            layout: "opencraft".into(),
+            theme: "opencraft".into(),
             mode: "light".into(),
             accent: None,
             native_titlebar: false,

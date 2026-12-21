@@ -1,4 +1,4 @@
-//! Colours, fonts and egui style for the four layouts (and plugin themes).
+//! Colours, fonts and egui style for the built-in layouts (and plugin themes).
 
 use crate::core::config;
 use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, Visuals};
@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Layout {
+    OpenCraft,
     Pcl,
     Hmcl,
     Prism,
@@ -15,6 +16,7 @@ pub enum Layout {
 impl Layout {
     pub fn from_id(s: &str) -> Self {
         match s {
+            "opencraft" => Layout::OpenCraft,
             "hmcl" => Layout::Hmcl,
             "prism" => Layout::Prism,
             "bakaxl" => Layout::Baka,
@@ -23,6 +25,7 @@ impl Layout {
     }
     pub fn id(self) -> &'static str {
         match self {
+            Layout::OpenCraft => "opencraft",
             Layout::Pcl => "pcl",
             Layout::Hmcl => "hmcl",
             Layout::Prism => "prism",
@@ -31,6 +34,7 @@ impl Layout {
     }
     pub fn name(self) -> &'static str {
         match self {
+            Layout::OpenCraft => "OpenCraft",
             Layout::Pcl => "PCL CE",
             Layout::Hmcl => "HMCL",
             Layout::Prism => "Prism",
@@ -39,13 +43,14 @@ impl Layout {
     }
     pub fn desc(self) -> &'static str {
         match self {
-            Layout::Pcl => "顶部标签栏 + 左侧启动面板，蓝色清爽风格（默认）",
+            Layout::OpenCraft => "侧边导航、风景封面与最近游玩（默认）",
+            Layout::Pcl => "顶部标签栏 + 左侧启动面板，蓝色清爽风格",
             Layout::Hmcl => "Material 风格，左侧导航抽屉 + 彩色标题栏",
             Layout::Prism => "Qt 桌面风格，工具栏 + 实例网格 + 右侧操作栏",
             Layout::Baka => "Metro 磁贴开始屏幕，大标题 + 圆形返回按钮",
         }
     }
-    pub const ALL: [Layout; 4] = [Layout::Pcl, Layout::Hmcl, Layout::Prism, Layout::Baka];
+    pub const ALL: [Layout; 5] = [Layout::OpenCraft, Layout::Pcl, Layout::Hmcl, Layout::Prism, Layout::Baka];
 }
 
 #[derive(Clone, Debug)]
@@ -191,13 +196,27 @@ impl Theme {
             }
             Layout::Hmcl => self.title_bg = a,
             Layout::Baka => self.title_bg = if self.dark { Color32::from_rgb(20, 20, 20) } else { a },
-            Layout::Prism => {}
+            Layout::OpenCraft | Layout::Prism => {}
         }
     }
 
     pub fn preset(layout: Layout, dark: bool) -> Theme {
         let rgb = Color32::from_rgb;
         match (layout, dark) {
+            (Layout::OpenCraft, _) => {
+                let tone = |light, night| hex(if dark { night } else { light }).unwrap();
+                Theme {
+                    layout, dark, accent: tone("5654d8","a9aaff"),
+                    accent_text: tone("ffffff","191930"),
+                    bg: tone("f6f7fc","131520"), bg2: tone("eff1fa","191b2b"),
+                    side: tone("fcfcff","1d2030"), panel: tone("ffffff","222638"),
+                    title_bg: tone("f6f7fc","131520"), title_fg: tone("1b213a","f3f5ff"),
+                    text: tone("1c243d","f3f5ff"), weak: tone("636d86","b1b9cf"),
+                    border: tone("e2e5ef","34394d"), hover: tone("edeffc","30354c"), radius: 9,
+                    danger: tone("c43e56","fb8c98"), success: tone("13845d","70d5af"),
+                    warn: tone("ae6714","fdc46b"), background_image: None, button: None, link: None,
+                }
+            }
             (Layout::Pcl, false) => Theme {
                 layout,
                 dark,

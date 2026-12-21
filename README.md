@@ -13,21 +13,25 @@ Windows · macOS 10.12+ · Linux　|　x64 · arm64
 
 </div>
 
-![](docs/screenshots/pcl.png)
+![OpenCraft 首页](docs/screenshots/opencraft.png)
 
 ## 这份readme.md由早期编写,GPT经常不更新,可能较旧
 
 ## 特性
 
-**四种界面布局**：启动器的整体结构（导航、首页、页面切换方式）会跟着布局一起变，而不只是换颜色。
+**五种界面布局**
 
-| PCL 风格（默认） | HMCL 风格 |
+新安装默认使用 OpenCraft。左侧进入游戏库、下载中心和多人联机，左下角切换账户。首页可直接启动和切换游戏，也可以进入整合包、游戏内 HUD 和 AI 控制。顶栏可切换深浅色和查看更新。已有用户保留原来的布局，可在「设置 → 个性化 → 界面布局」选择 OpenCraft。
+
+![OpenCraft 深色模式](docs/screenshots/opencraft-dark.png)
+
+| PCL 风格 | HMCL 风格 |
 | --- | --- |
 | ![](docs/screenshots/pcl.png) | ![](docs/screenshots/hmcl.png) |
 | **Prism 风格** | **BakaXL 风格** |
 | ![](docs/screenshots/prism.png) | ![](docs/screenshots/bakaxl.png) |
 
-PCL 和 HMCL 首页可以直接切换版本、启动最近玩过的游戏或进入联机与 HUD 设置。四种布局的标题栏都显示启动器版本。
+PCL 和 HMCL 首页可以直接切换版本、启动最近玩过的游戏或进入联机与 HUD 设置。五种布局的顶部都显示启动器版本。
 
 每种布局都有浅色 / 深色 / 跟随系统模式，可以自选主题色和背景图，插件还能注册新的主题。
 
@@ -43,10 +47,17 @@ Prism 布局有自己的「用户界面」设置，和 Prism Launcher 一样分�
 
 **从 PCL CE / HMCL 迁移**
 
-在「版本选择」或「设置 → 游戏文件夹」找到「从 PCL CE / HMCL 迁移」。退出正在运行的游戏，选择可信的原启动器目录或 `.minecraft`，预览文件数、占用空间和跳过列表，再点「复制并导入」。Linux 上可输入已挂载的 Windows 目录路径。每次会在 OpenCraft 数据目录的 `imports` 下新建一个独立副本并切换到它。多个自定义游戏目录请逐个选择。如希望直接共用原文件，可使用「添加文件夹」。
+在「游戏库」「版本选择」或「设置 → 游戏文件夹」找到「从 PCL CE / HMCL 迁移」。退出正在运行的游戏，选择可信的原启动器目录或 `.minecraft`，预览文件数、占用空间和跳过列表，再点「复制并导入」。Linux 上可输入已挂载的 Windows 目录路径。每次会在 OpenCraft 数据目录的 `imports` 下新建一个独立副本并切换到它。多个自定义游戏目录请逐个选择。如希望直接共用原文件，可使用「添加文件夹」。
 
 - 可复制版本、依赖库、资源、公共和隔离存档、模组与配置、资源包、光影、截图、服务器列表和游戏选项。按目录内容识别隔离，转换部分 PCL 的 `PCL/Setup.ini` 与 HMCL 的 `hmclversion.cfg` 设置。
 - 跳过已知登录文件、私钥、符号链接、日志和不兼容的启动器配置。正版账号需重新登录。不会同步原启动器的全局界面、Java 路径、启动脚本或账号状态。第三方模组配置可能含私人信息，跨系统模组可能要换成对应系统的版本。
+
+**整合包和下载源**
+
+- 进入「游戏库」点击「浏览…」，或把文件拖到首页、游戏库或下载中心。确认名称后点「导入」。支持 Modrinth `.mrpack`、CurseForge 清单 ZIP 和带 `mmc-pack.json` 的单个 MultiMC / Prism 实例 ZIP。可识别原版、Fabric、Quilt、Forge、NeoForge 和常见游戏内容目录。只安装可信来源的文件。自定义组件、多加载器组合和启动器脚本不支持，存档迁移请用上面的迁移工具。
+- 进入实例的「导出与高级」导出本地 `.mrpack`，文件保存在启动器数据目录的 `exports` 下。用于个人迁移版本、加载器和模组文件，收录 `mods/*.jar`、`resourcepacks/*.zip` 和 `shaderpacks/*.zip`，不含配置、账户或存档。共享目录会收录该目录里的文件。对外分享前请检查分发许可。
+- 命令行也可用 `--import-pack "整合包.zip" --name "新实例"` 或 `--export-pack "实例名"`。
+- 下载中心可切换 Modrinth 和 CurseForge。未设置密钥时可以跳转官网搜索。使用 CurseForge 内置搜索、安装或下载清单中的必需文件前，需在本机配置环境变量 `OCL_CURSEFORGE_API_KEY` 并重启。可在 [CurseForge 开发者控制台](https://console.curseforge.com/) 申请密钥，勿将密钥发给他人。受分发限制的文件不会自动下载。
 
 **游戏**
 
@@ -209,7 +220,7 @@ MACOSX_DEPLOYMENT_TARGET=10.12 cargo build --release --target x86_64-apple-darwi
 
 ```
 src/core/        启动器核心：下载、安装、Java、加载器、账户、启动、同步
-src/ui/          egui 界面和四种布局
+src/ui/          egui 界面和五种布局
 src/plugins/     Lua 插件运行时和插件源
 src/network.rs   OpenCraft 联机客户端
 src/ocauth.rs    OpenCraft 网络登录

@@ -13,6 +13,8 @@ pub mod loaders;
 pub mod migration;
 pub mod modrinth;
 pub mod net;
+pub mod packs;
+pub mod curseforge;
 pub mod paths;
 pub mod platform;
 pub mod selfupdate;

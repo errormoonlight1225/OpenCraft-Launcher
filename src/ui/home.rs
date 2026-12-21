@@ -48,13 +48,14 @@ pub fn select_instance(id: &str) {
     config::update(|c| c.selected_instance = Some(id));
 }
 
-fn running_of(id: &str) -> Option<std::sync::Arc<launch::GameProcess>> {
+pub(super) fn running_of(id: &str) -> Option<std::sync::Arc<launch::GameProcess>> {
     launch::processes().into_iter().find(|p| p.instance == id && p.running())
 }
 
 pub fn show(app: &mut App, ui: &mut Ui) {
     app.home.tick(app.frame_time);
     match app.theme.layout {
+        Layout::OpenCraft => super::opencraft::home_page(app, ui),
         Layout::Pcl => pcl(app, ui),
         Layout::Hmcl => hmcl(app, ui),
         Layout::Prism => prism(app, ui),
@@ -63,7 +64,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 }
 
 /// Big launch button behaviour shared by layouts. Returns (label, sub).
-fn launch_or_kill(app: &mut App, inst: Option<&Instance>) {
+pub(super) fn launch_or_kill(app: &mut App, inst: Option<&Instance>) {
     let Some(i) = inst else {
         app.download.tab = 0;
         app.go(Page::Download);
@@ -101,7 +102,7 @@ fn tip_card(app: &mut App, ui: &mut Ui) {
     });
 }
 
-fn running_card(app: &mut App, ui: &mut Ui) {
+pub(super) fn running_card(app: &mut App, ui: &mut Ui) {
     let t = app.theme.clone();
     let procs: Vec<_> = launch::processes().into_iter().collect();
     if procs.is_empty() {

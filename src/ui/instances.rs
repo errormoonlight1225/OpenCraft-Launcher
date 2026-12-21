@@ -15,10 +15,25 @@ pub struct State {
     rename: String,
     sync_url: String,
     manifest_base: String,
+    import_picker: Async<Option<String>>,
     import_path: String,
+    import_name: String,
     dir_path: String,
     migration: Async<Option<core::migration::Plan>>,
     java_list: Async<Vec<core::java::JavaInfo>>,
+}
+
+pub(super) fn handle_pack_drop(app: &mut App, ctx: &egui::Context) {
+    let pack = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).find(|p| {
+        p.extension().is_some_and(|e| e.eq_ignore_ascii_case("mrpack") || e.eq_ignore_ascii_case("zip")) && p.is_file()
+    }));
+    if let Some(path) = pack {
+        app.instances.import_path = path.display().to_string();
+        app.instances.import_name.clear();
+        if app.page != Page::Instances {
+            app.go(Page::Instances);
+        }
+    }
 }
 
 pub fn show_list(app: &mut App, ui: &mut Ui) {
@@ -41,24 +56,37 @@ pub fn show_list(app: &mut App, ui: &mut Ui) {
             }
         });
         card(ui, &t, |ui| gamedir_bar(app, ui));
-        // .mrpack import
-        card(ui, &t, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(format!("{}  导入整合包", ph::PACKAGE));
-                ui.add(egui::TextEdit::singleline(&mut app.instances.import_path).hint_text(".mrpack 文件路径（可拖入窗口）").desired_width(300.0));
-                if ui.button("导入").clicked() {
-                    let p = std::path::PathBuf::from(app.instances.import_path.trim().trim_matches('"'));
-                    import_mrpack(p);
-                    app.instances.import_path.clear();
+        section(ui, &t, "导入整合包", |ui| {
+            ui.label(weak(&t, "拖入 .mrpack 或 CurseForge、MultiMC、Prism 的 .zip 文件。仅安装可信来源的整合包。"));
+            let st = &mut app.instances;
+            if st.import_picker.poll() {
+                if let Some(Ok(Some(path))) = st.import_picker.value.take() {
+                    st.import_path = path;
+                    st.import_name.clear();
+                }
+            }
+            ui.horizontal_wrapped(|ui| {
+                let width = (ui.available_width() - 340.).max(180.);
+                ui.add(egui::TextEdit::singleline(&mut st.import_path).hint_text("整合包文件路径").desired_width(width));
+                if ui.add_enabled(!st.import_picker.busy, egui::Button::new("浏览…")).clicked() {
+                    st.import_picker.start(|| {
+                        let picked = pollster::block_on(rfd::AsyncFileDialog::new()
+                            .set_title("选择整合包")
+                            .add_filter("Minecraft 整合包", &["mrpack", "zip"])
+                            .pick_file());
+                        Ok(picked.map(|h| h.path().display().to_string()))
+                    });
+                }
+                ui.add(egui::TextEdit::singleline(&mut st.import_name).hint_text("新实例名称（可选）").desired_width(160.));
+                if primary(ui, &t, "导入").clicked() {
+                    let path = std::path::PathBuf::from(st.import_path.trim().trim_matches('"'));
+                    import_pack(path, st.import_name.clone());
                 }
             });
-        });
-        let dropped: Vec<std::path::PathBuf> = ui.ctx().input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
-        for p in dropped {
-            if p.extension().map(|e| e == "mrpack").unwrap_or(false) {
-                import_mrpack(p);
+            if !core::curseforge::available() && app.instances.import_path.to_lowercase().ends_with(".zip") {
+                ui.label(weak(&t, "如需从 CurseForge 下载清单文件，请配置 OCL_CURSEFORGE_API_KEY。"));
             }
-        }
+        });
         if list.is_empty() {
             empty_state(ui, &t, ph::CUBE, "游戏目录中还没有任何版本");
         }
@@ -223,13 +251,14 @@ pub fn gamedir_bar(app: &mut App, ui: &mut Ui) {
     }
 }
 
-fn import_mrpack(p: std::path::PathBuf) {
-    if !p.exists() {
+fn import_pack(p: std::path::PathBuf, name: String) {
+    if !p.is_file() {
         core::toast("文件不存在", ToastKind::Error);
         return;
     }
     tasks::spawn("导入整合包", move |task| {
-        let id = core::modrinth::install_mrpack(&p, "", task)?;
+        let id = core::packs::install(&p, &name, task)?;
+        core::config::update(|c| c.selected_instance = Some(id.clone()));
         core::toast(format!("整合包 {id} 导入完成"), ToastKind::Success);
         Ok(())
     });
@@ -546,7 +575,21 @@ fn server_sync(app: &mut App, ui: &mut Ui, inst: &instances::Instance) {
 fn advanced(app: &mut App, ui: &mut Ui, inst: &instances::Instance) {
     let t = app.theme.clone();
     super::scroll_page(ui, ("inst-adv", &inst.id), |ui| {
-        section(ui, &t, "导出", |ui| {
+        section(ui, &t, "导出本地整合包", |ui| {
+            ui.label("包含版本、加载器以及启用的模组、资源包和光影文件。不含账户、存档、配置和启动参数。");
+            if !inst.isolated(){ui.colored_label(t.warn,"当前实例使用共享目录，会收录该目录中的内容。");}
+            ui.label(weak(&t,"用于个人迁移。分享前请确认文件许可和隐私。"));
+            if primary(ui,&t,format!("{}  导出 .mrpack",ph::PACKAGE)).clicked() {
+                let instance=inst.clone();
+                tasks::spawn(format!("导出 {} 整合包",inst.id), move |task| {
+                    let (path,count)=core::packs::export(&instance,task)?;
+                    core::toast(format!("已导出 {count} 个文件到 {}",path.display()),ToastKind::Success);
+                    core::paths::open_path(path.parent().unwrap());
+                    Ok(())
+                });
+            }
+        });
+        section(ui, &t, "导出启动脚本", |ui| {
             if ui.button(format!("{}  导出启动脚本", ph::TERMINAL)).clicked() {
                 let id = inst.id.clone();
                 let out = core::paths::data().join(format!("launch-{id}.{}", if cfg!(windows) { "bat" } else { "sh" }));

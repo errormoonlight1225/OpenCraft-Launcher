@@ -254,7 +254,7 @@ pub fn overlay(app: &mut App, ctx: &egui::Context) {
     }
     match app.theme.layout {
         Layout::Hmcl => hmcl(app, ctx, &st, &rel),
-        Layout::Pcl => pcl(app, ctx, &st, &rel),
+        Layout::OpenCraft | Layout::Pcl => pcl(app, ctx, &st, &rel),
         Layout::Prism => prism(app, ctx, &st, &rel),
         Layout::Baka => baka(app, ctx, &st, &rel),
     }

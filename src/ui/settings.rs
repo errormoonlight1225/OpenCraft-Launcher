@@ -152,6 +152,16 @@ fn layout_preview(ui: &mut Ui, l: Layout, dark: bool, selected: bool, accent: Co
     let screen = Rect::from_min_size(r.min + Vec2::new(6.0, 6.0), Vec2::new(158.0, 84.0));
     p.rect_filled(screen, 4.0, th.bg);
     match l {
+        Layout::OpenCraft => {
+            p.rect_filled(Rect::from_min_size(screen.min, Vec2::new(34.,84.)),4.,th.side);
+            for i in 0..5 {
+                p.rect_filled(Rect::from_min_size(screen.min+Vec2::new(5.,12.+i as f32*11.),Vec2::new(23.,5.)),2.,if i==0 {accent} else {th.border});
+            }
+            egui::Image::new(egui::include_image!("../../assets/valley.jpg")).corner_radius(4.).paint_at(ui,Rect::from_min_size(screen.min+Vec2::new(40.,10.),Vec2::new(112.,42.)));
+            for i in 0..3 {
+                p.rect_filled(Rect::from_min_size(screen.min+Vec2::new(40.+i as f32*39.,58.),Vec2::new(34.,20.)),3.,th.panel);
+            }
+        }
         Layout::Pcl => {
             p.rect_filled(Rect::from_min_size(screen.min, Vec2::new(158.0, 14.0)), 0.0, if dark { th.title_bg } else { accent });
             for i in 0..4 {

@@ -3,7 +3,7 @@
 use super::theme::{mix, Layout};
 use super::widgets::*;
 use super::App;
-use crate::core::{self, instances, loaders, modrinth, tasks, versions, ToastKind};
+use crate::core::{self, curseforge, instances, loaders, modrinth, tasks, versions, ToastKind};
 use egui::{RichText, Ui, Vec2};
 use egui_phosphor::regular as ph;
 
@@ -20,7 +20,8 @@ pub struct State {
     loader_for: String,
     loader_pick: usize,
     open: [bool; 4],
-    // modrinth
+    // Content sources share one project and version view.
+    curse: bool,
     query: String,
     query_for: String,
     results: Async<(Vec<modrinth::Project>, u64)>,
@@ -218,7 +219,7 @@ fn install_panel(app: &mut App, ui: &mut Ui) {
                     // card body
                     let radius = match t.layout {
                         Layout::Pcl => 7,
-                        Layout::Hmcl => 3,
+                        Layout::OpenCraft | Layout::Hmcl => 3,
                         Layout::Prism => 2,
                         Layout::Baka => 0,
                     };
@@ -358,8 +359,17 @@ fn content(app: &mut App, ui: &mut Ui, kind: &'static str) {
     let target = st.target.clone().and_then(|id| app.home.list.iter().find(|i| i.id == id).cloned());
     st.results.poll();
     st.pversions.poll();
-    let key = format!("{kind}|{}|{}|{}|{}", st.query, st.only_compatible, target.as_ref().map(|i| i.id.as_str()).unwrap_or(""), st.page);
-    if st.query_for != key && !st.results.busy {
+    if st.project.as_ref().is_some_and(|p| p.kind != kind) {
+        st.project = None;
+        st.pversions = Async::default();
+    }
+    let curse = st.curse;
+    let disabled = curse && !curseforge::available();
+    let key = format!("{curse}|{kind}|{}|{}|{}|{}", st.query, st.only_compatible, target.as_ref().map(|i| i.id.as_str()).unwrap_or(""), st.page);
+    if st.query_for != key {
+        st.results.value = None;
+    }
+    if !disabled && st.results.idle() {
         st.query_for = key;
         let q = st.query.clone();
         let (mc, loader) = match (&target, st.only_compatible && kind != "modpack") {
@@ -367,19 +377,46 @@ fn content(app: &mut App, ui: &mut Ui, kind: &'static str) {
             _ => (None, None),
         };
         let off = st.page * 20;
-        st.results.start(move || modrinth::search(&q, kind, mc.as_deref(), loader.as_deref(), off).map_err(|e| e.0));
+        let search = if curse { curseforge::search } else { modrinth::search };
+        st.results.start(move || search(&q, kind, mc.as_deref(), loader.as_deref(), off).map_err(|e| e.0));
     }
     if st.project.is_some() {
         project_panel(app, ui, kind);
         return;
     }
+    let mut open_import = false;
     super::scroll_page(ui, ("dl-content", kind), |ui| {
         let st = &mut app.download;
-        ui.horizontal(|ui| {
-            let r = ui.add(egui::TextEdit::singleline(&mut st.query).hint_text(format!("{}  在 Modrinth 上搜索", ph::MAGNIFYING_GLASS)).desired_width(260.0));
-            if r.changed() {
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut st.curse, false, "Modrinth");
+            ui.selectable_value(&mut st.curse, true, "CurseForge");
+            let source = if st.curse { "CurseForge" } else { "Modrinth" };
+            let r = ui.add(egui::TextEdit::singleline(&mut st.query).hint_text(format!("{}  在 {source} 上搜索", ph::MAGNIFYING_GLASS)).desired_width(224.0));
+            if r.changed() || st.curse != curse {
                 st.page = 0;
+                st.results.value = None;
             }
+            if kind == "modpack" && ui.button("导入本地整合包").clicked() {
+                open_import = true;
+            }
+        });
+        if st.curse != curse {return;}
+        if disabled {
+            card(ui,&t,|ui| {
+                ui.label("在官网搜索，或配置本机 API 密钥以在启动器内浏览、下载和安装。");
+                ui.label(weak(&t, "启动前设置环境变量 OCL_CURSEFORGE_API_KEY，密钥仅用于 CurseForge 官方 API。"));
+                ui.horizontal_wrapped(|ui| {
+                    if primary(ui,&t,"在 CurseForge 搜索").clicked(){
+                        let _=open::that_detached(format!("https://www.curseforge.com/minecraft/search?class={}&search={}",curseforge::website(kind),core::net::url_encode(&st.query)));
+                    }
+                    ui.hyperlink_to("申请 API 密钥","https://console.curseforge.com/");
+                });
+            });
+            return;
+        }
+        let previous_target = st.target.clone();
+        let previous_filter = st.only_compatible;
+        ui.horizontal_wrapped(|ui| {
             if kind != "modpack" {
                 ui.label("安装到");
                 let cur = st.target.clone().unwrap_or("（选择实例）".into());
@@ -391,6 +428,11 @@ fn content(app: &mut App, ui: &mut Ui, kind: &'static str) {
                 ui.checkbox(&mut st.only_compatible, "仅兼容");
             }
         });
+        if previous_target != st.target || previous_filter != st.only_compatible {
+            st.results.value = None;
+            st.page = 0;
+            return;
+        }
         if st.results.busy {
             spinner_label(ui, "搜索中…");
         }
@@ -436,7 +478,9 @@ fn content(app: &mut App, ui: &mut Ui, kind: &'static str) {
                     (Some(i), true) => (Some(i.mc_version.clone()), if kind == "mod" { Some(i.loader.clone()) } else { None }),
                     _ => (None, None),
                 };
-                st.pversions.start(move || modrinth::project_versions(&id, mc.as_deref(), loader.as_deref()).map_err(|e| e.0));
+                st.pversions.value = None;
+                let versions = if curse { curseforge::files } else { modrinth::project_versions };
+                st.pversions.start(move || versions(&id, mc.as_deref(), loader.as_deref()).map_err(|e| e.0));
             }
         }
         let st = &mut app.download;
@@ -450,6 +494,9 @@ fn content(app: &mut App, ui: &mut Ui, kind: &'static str) {
             }
         });
     });
+    if open_import {
+        app.go(super::Page::Instances);
+    }
 }
 
 fn project_panel(app: &mut App, ui: &mut Ui, kind: &'static str) {
@@ -468,8 +515,13 @@ fn project_panel(app: &mut App, ui: &mut Ui, kind: &'static str) {
                 ui.label(weak(&t, format!("by {} · {} 次下载", p.author, human_count(p.downloads))));
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button(format!("{}  Modrinth 页面", ph::ARROW_SQUARE_OUT)).clicked() {
-                    let _ = open::that_detached(format!("https://modrinth.com/{}/{}", kind, p.slug));
+                let (site,url) = if app.download.curse {
+                    ("CurseForge", format!("https://www.curseforge.com/minecraft/{}/{}", curseforge::website(kind),p.slug))
+                } else {
+                    ("Modrinth",format!("https://modrinth.com/{}/{}", kind, p.slug))
+                };
+                if ui.button(format!("{}  {site} 页面", ph::ARROW_SQUARE_OUT)).clicked() {
+                    let _ = open::that_detached(url);
                 }
             });
         });
@@ -492,6 +544,7 @@ fn project_panel(app: &mut App, ui: &mut Ui, kind: &'static str) {
         }
         let target = st.target.clone();
         let with_deps = st.with_deps;
+        let curse = st.curse;
         section(ui, &t, "版本", |ui| {
             for v in list.iter().take(60) {
                 ui.horizontal(|ui| {
@@ -512,19 +565,25 @@ fn project_panel(app: &mut App, ui: &mut Ui, kind: &'static str) {
                             if kind == "modpack" {
                                 let name = p.title.clone();
                                 tasks::spawn(format!("安装整合包 {name}"), move |task| {
-                                    let tmp = core::paths::tmp().join(&v.file_name);
+                                    let tmp = core::paths::tmp().join(format!("pack-{:016x}.zip",rand::random::<u64>()));
                                     task.stage("下载整合包");
                                     core::net::download(&core::net::Download { url: v.file_url.clone(), path: tmp.clone(), sha1: v.sha1.clone(), size: None }, Some(task))?;
-                                    let id = modrinth::install_mrpack(&tmp, &name, task)?;
+                                    let result = core::packs::install(&tmp, &name, task);
                                     let _ = std::fs::remove_file(&tmp);
+                                    let id = result?;
                                     let id2 = id.clone();
                                     core::config::update(|c| c.selected_instance = Some(id2));
                                     core::toast(format!("整合包 {id} 安装完成"), ToastKind::Success);
                                     Ok(())
                                 });
                             } else if let Some(target) = target.clone() {
+                                let project = p.id.clone();
                                 tasks::spawn(format!("安装 {}", v.name), move |task| {
-                                    modrinth::install_into(&target, kind, &v, with_deps, Some(task))?;
+                                    if curse {
+                                        curseforge::install(&target,kind,&project,&v,with_deps,task)?;
+                                    } else {
+                                        modrinth::install_into(&target, kind, &v, with_deps, Some(task))?;
+                                    }
                                     core::toast(format!("已安装到 {target}"), ToastKind::Success);
                                     Ok(())
                                 });
@@ -547,5 +606,7 @@ impl State {
         self.with_deps = true;
         self.only_compatible = true;
         self.query_for.clear();
+        self.project = None;
+        self.pversions = Async::default();
     }
 }

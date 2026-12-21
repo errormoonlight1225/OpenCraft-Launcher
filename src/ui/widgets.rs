@@ -98,6 +98,7 @@ impl Images {
 /// Card container with the layout's look.
 pub fn card<R>(ui: &mut Ui, t: &Theme, add: impl FnOnce(&mut Ui) -> R) -> R {
     let (fill, stroke, radius, shadow) = match t.layout {
+        Layout::OpenCraft => (t.panel, Stroke::new(1.0, t.border), 13, false),
         Layout::Pcl => (t.panel, Stroke::NONE, 7, true),
         Layout::Hmcl => (t.panel, Stroke::NONE, 4, true),
         Layout::Prism => (t.panel, Stroke::new(1.0, t.border), 2, false),
@@ -133,7 +134,7 @@ pub fn section<R>(ui: &mut Ui, t: &Theme, title: &str, add: impl FnOnce(&mut Ui)
             Layout::Hmcl => {
                 ui.label(RichText::new(title).size(15.0).strong().color(t.accent));
             }
-            Layout::Pcl => {
+            Layout::OpenCraft | Layout::Pcl => {
                 ui.label(RichText::new(title).size(15.0).strong());
             }
         }
@@ -170,7 +171,7 @@ pub fn nav_group(ui: &mut Ui, t: &Theme, text: &str, width: f32) {
             ui.painter().hline(x0..=r.right() - 12.0, r.bottom() - 1.0, Stroke::new(1.0, t.text.gamma_multiply(0.5)));
         }
         // Prism's and BakaXL's lists have no group headings
-        Layout::Prism | Layout::Baka => {
+        Layout::OpenCraft | Layout::Prism | Layout::Baka => {
             let _ = text;
         }
         Layout::Pcl => {
@@ -186,6 +187,11 @@ pub fn nav_item(ui: &mut Ui, t: &Theme, icon: &str, text: &str, active: bool, wi
     let p = ui.painter();
     let hovered = resp.hovered();
     match t.layout {
+        Layout::OpenCraft => {
+            if active || hovered {
+                p.rect_filled(rect.shrink2(Vec2::new(4., 1.)), 9., if active { mix(t.panel, t.accent, 0.14) } else { t.hover });
+            }
+        }
         Layout::Pcl => {
             // PCL: no fill for the current item, just accent text and a bar on the edge
             if hovered && !active {

@@ -415,9 +415,9 @@ impl Theme {
         v.menu_corner_radius = r;
         v.extreme_bg_color = if self.dark { mix(self.bg, Color32::BLACK, 0.25) } else { Color32::WHITE };
         v.faint_bg_color = mix(self.panel, self.accent, 0.04);
-        v.selection.bg_fill = self.accent;
+        v.selection.bg_fill = if self.layout == Layout::OpenCraft { mix(self.panel, self.accent, 0.21) } else { self.accent };
         v.slider_trailing_fill = true;
-        v.selection.stroke = Stroke::new(1.0, self.accent_text);
+        v.selection.stroke = Stroke::new(1.0, if self.layout == Layout::OpenCraft { self.text } else { self.accent_text });
         v.hyperlink_color = self.link.unwrap_or(self.accent);
         v.window_shadow = egui::epaint::Shadow { offset: [0, 6], blur: 24, spread: 0, color: Color32::from_black_alpha(if self.dark { 120 } else { 40 }) };
         v.popup_shadow = egui::epaint::Shadow { offset: [0, 3], blur: 12, spread: 0, color: Color32::from_black_alpha(if self.dark { 100 } else { 30 }) };

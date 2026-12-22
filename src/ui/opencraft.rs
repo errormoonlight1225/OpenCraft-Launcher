@@ -2,6 +2,35 @@
 use super::*;
 use egui::{pos2, vec2, CursorIcon, Response, StrokeKind, UiBuilder};
 
+// Keep animation state separate from widget IDs. Returning to a page (or
+// quickly backtracking) must restart its transition without losing focus.
+fn enter(ui: &Ui, lane: egui::Id, key: egui::Id, reduced: bool) -> f32 {
+    let now = ui.input(|i| i.time);
+    let start = ui.ctx().data_mut(|d| {
+        let old = d.get_temp_mut_or(lane, (key, now - 1.0));
+        if old.0 != key {
+            *old = (key, now);
+        }
+        old.1
+    });
+    if reduced {
+        return 1.;
+    }
+    let t = ((now - start) / 0.21).clamp(0., 1.) as f32;
+    if t < 1. {
+        ui.ctx().request_repaint();
+    }
+    1. - (1. - t).powi(3)
+}
+
+fn hover(ui: &Ui, r: &Response, reduced: bool) -> f32 {
+    if reduced {
+        f32::from(r.hovered())
+    } else {
+        ui.ctx().animate_bool_with_time(r.id, r.hovered(), 0.14)
+    }
+}
+
 fn text(ui: &Ui, rect: Rect, s: &str, size: f32, color: Color32) {
     let mut job = egui::text::LayoutJob::simple_singleline(s.to_owned(), FontId::proportional(size), color);
     job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width().max(1.));
@@ -23,6 +52,7 @@ fn glyph(ui: &Ui, at: egui::Pos2, icon: &str, size: f32, color: Color32) {
 fn navigation(app: &mut App, ui: &mut Ui, side: Rect, narrow: bool) {
     let t = app.theme.clone();
     let p = ui.painter().clone();
+    let reduced = config::get().reduce_motion;
     p.rect_filled(side, 0., t.side);
     p.vline(side.right(), side.y_range(), Stroke::new(1., t.border));
     let brand = Rect::from_min_size(side.min, vec2(side.width(), 68.));
@@ -72,9 +102,19 @@ fn navigation(app: &mut App, ui: &mut Ui, side: Rect, narrow: bool) {
                     Sense::click(),
                 );
                 let c = if on { t.accent } else { t.weak };
-                let f = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.13);
+                let f = hover(ui, &resp, reduced);
                 ui.painter()
                     .rect_filled(r, 11., if on { mix(t.side, t.accent, 0.13) } else { mix(t.side, t.hover, f) });
+                if on {
+                    let y = if reduced {
+                        r.center().y
+                    } else {
+                        ui.ctx()
+                            .animate_value_with_time(ui.scope_id().with("selection"), r.center().y, 0.19)
+                    };
+                    ui.painter()
+                        .rect_filled(Rect::from_center_size(pos2(r.left() + 2., y), vec2(4., 21.)), 2., t.accent);
+                }
                 glyph(
                     ui,
                     pos2(if narrow { r.center().x } else { r.left() + 25. }, r.center().y),
@@ -128,15 +168,35 @@ fn navigation(app: &mut App, ui: &mut Ui, side: Rect, narrow: bool) {
         text(ui, label.translate(vec2(0., 10.)), sub, 12., t.weak);
         glyph(ui, profile.right_center() - vec2(11., 0.), ph::CARET_UP_DOWN, 13., t.weak);
     }
-    if resp.on_hover_text("账户管理").clicked() {
-        app.go(Page::Accounts);
+    if account.is_none() {
+        if resp.on_hover_text("添加账户").clicked() {
+            app.go(Page::Accounts);
+        }
+    } else {
+        egui::Popup::menu(&resp).width(215.).show(|ui| {
+            ui.spacing_mut().button_padding = vec2(9., 7.);
+            egui::ScrollArea::vertical().max_height(190.).show(ui, |ui| {
+                for a in core::accounts::list() {
+                    let active = account.as_ref().is_some_and(|selected| a.id == selected.id);
+                    if ui.selectable_label(active, format!("{}  ·  {}", a.name, a.kind_name())).clicked() {
+                        core::accounts::select(&a.id);
+                        ui.close();
+                    }
+                }
+            });
+            ui.separator();
+            if ui.button(format!("{}  添加或管理账户", ph::USERS)).clicked() {
+                app.go(Page::Accounts);
+                ui.close();
+            }
+        });
     }
 }
 
 pub(super) fn shell(app: &mut App, ui: &mut Ui) {
     let full = ui.max_rect();
     let t = app.theme.clone();
-    let narrow = full.width() < 970. && app.page != Page::Home;
+    let narrow = full.width() < 900.;
     let w = if narrow {
         68.
     } else if full.width() < 930. {
@@ -212,12 +272,19 @@ pub(super) fn shell(app: &mut App, ui: &mut Ui) {
         );
         app.window_buttons(&mut controls, t.weak, t.hover, 0);
     }
+    let progress = enter(
+        ui,
+        egui::Id::unique("oc-page"),
+        egui::Id::unique(&app.page),
+        config::get().reduce_motion,
+    );
     let mut content = ui.new_child(
         UiBuilder::new()
-            .max_rect(main.with_min_y(bar.bottom()))
+            .max_rect(main.with_min_y(bar.bottom() + 14. * (1. - progress)))
             .id_salt(("oc", app.page.title())),
     );
     content.set_clip_rect(content.max_rect());
+    content.multiply_opacity(0.28 + progress * 0.72);
     app.page_body(&mut content);
 }
 
@@ -245,18 +312,79 @@ pub(super) fn tabs(ui: &mut Ui, t: &Theme, id: &str, tabs: &[(&str, &str)], curr
         })
         .response
         .rect;
+    let progress = enter(
+        ui,
+        ui.scope_id().with((id, "transition")),
+        ui.scope_id().with(*current),
+        config::get().reduce_motion,
+    );
     let mut inner = ui.new_child(
         UiBuilder::new()
-            .max_rect(full.with_min_y(top.bottom() + 12.))
+            .max_rect(full.with_min_y(top.bottom() + 12. + (1. - progress) * 9.))
             .id_salt((id, *current)),
     );
     inner.set_clip_rect(inner.max_rect());
+    inner.multiply_opacity(0.35 + 0.65 * progress);
     body(&mut inner, *current);
+}
+
+fn version_picker(app: &mut App, button: &Response, current: &str) {
+    if button.clicked() {
+        app.home.version_search.clear();
+    }
+    egui::Popup::menu(button)
+        .width(312.)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.spacing_mut().item_spacing.y = 5.;
+            ui.spacing_mut().button_padding = vec2(10., 7.);
+            let search = ui.add(egui::TextEdit::singleline(&mut app.home.version_search).hint_text("搜索版本或加载器"));
+            if button.clicked() {
+                search.request_focus();
+            }
+            let enter = search.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let query = app.home.version_search.trim().to_lowercase();
+            let mut count = 0;
+            egui::ScrollArea::vertical().max_height(180.).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                for game in &app.home.list {
+                    if !query.is_empty() && !format!("{} {}", game.id, game.display_loader()).to_lowercase().contains(&query) {
+                        continue;
+                    }
+                    count += 1;
+                    let selected = game.id == current;
+                    let button = egui::Button::selectable(selected, &game.id).truncate();
+                    let pick = ui.add_sized([ui.available_width(), 32.], button).on_hover_text(format!(
+                        "{} · {}",
+                        game.id,
+                        game.display_loader()
+                    ));
+                    if pick.clicked() || (enter && count == 1) {
+                        home::select_instance(&game.id);
+                        ui.close();
+                    }
+                }
+                if count == 0 {
+                    ui.label("没有匹配的版本");
+                }
+            });
+            ui.separator();
+            if ui.button(format!("{}  安装新版本", ph::PLUS)).clicked() {
+                ui.close();
+                app.download.tab = 0;
+                app.go(Page::Download);
+            }
+            if ui.button(format!("{}  管理游戏库", ph::STACK)).clicked() {
+                ui.close();
+                app.go(Page::Instances);
+            }
+        });
 }
 
 pub(super) fn home_page(app: &mut App, ui: &mut Ui) {
     let t = app.theme.clone();
     let selected = app.home.selected_instance();
+    let reduced = config::get().reduce_motion;
     egui::ScrollArea::vertical()
         .id_salt("oc-home")
         .auto_shrink([false, false])
@@ -287,7 +415,9 @@ pub(super) fn home_page(app: &mut App, ui: &mut Ui) {
                     let caption = selected
                         .as_ref()
                         .map_or_else(|| "安装游戏，或从已有的启动器迁移".into(), |i| i.display_loader());
-                    let row = |y: f32| Rect::from_center_size(pos2(x + width * 0.215, mid + y), vec2(width * 0.43, 32.));
+                    let fade = enter(ui, ui.scope_id().with("version-slide"), ui.scope_id().with(heading), reduced);
+                    let row =
+                        |y: f32| Rect::from_center_size(pos2(x + width * 0.215 + (1. - fade) * 18., mid + y), vec2(width * 0.43, 32.));
                     text(
                         ui,
                         row(-68.),
@@ -299,15 +429,26 @@ pub(super) fn home_page(app: &mut App, ui: &mut Ui) {
                         12.5,
                         small,
                     );
-                    text(ui, row(-30.), heading, if width < 695. { 26. } else { 30. }, Color32::WHITE);
+                    text(
+                        ui,
+                        row(-30.),
+                        heading,
+                        if width < 695. { 26. } else { 30. },
+                        Color32::WHITE.gamma_multiply(0.35 + fade * 0.65),
+                    );
                     text(ui, row(3.), &caption, 14., small);
                     let running = selected.as_ref().is_some_and(|i| home::running_of(&i.id).is_some());
+                    let pending = selected.as_ref().is_some_and(|i| super::launch_pending(&i.id));
                     let main = Rect::from_min_size(pos2(x, mid + 36.), vec2(140., 44.));
                     let b = hit(ui, main, "launch");
-                    let pulse = ui.ctx().animate_bool_with_time(b.id, b.hovered(), 0.15);
+                    let pulse = hover(ui, &b, reduced);
                     let p = ui.painter();
                     p.rect_filled(
-                        main.expand(pulse * 1.2),
+                        main.expand(if b.is_pointer_button_down_on() && !reduced {
+                            -2.
+                        } else {
+                            pulse * 1.5
+                        }),
                         12.,
                         if running {
                             t.danger
@@ -315,7 +456,9 @@ pub(super) fn home_page(app: &mut App, ui: &mut Ui) {
                             mix(Color32::WHITE, small, pulse * 0.5)
                         },
                     );
-                    let (icon, label) = if running {
+                    let (icon, label) = if pending {
+                        (ph::HOURGLASS, "启动中…")
+                    } else if running {
                         (ph::STOP, "结束游戏")
                     } else if selected.is_some() {
                         (ph::PLAY, "启动游戏")
@@ -333,18 +476,24 @@ pub(super) fn home_page(app: &mut App, ui: &mut Ui) {
                     let s = hit(ui, switch, "library");
                     p.rect_filled(switch, 12., Color32::from_white_alpha(if s.hovered() { 58 } else { 28 }));
                     p.rect_stroke(switch, 12., Stroke::new(1., Color32::from_white_alpha(78)), StrokeKind::Inside);
-                    glyph(
-                        ui,
-                        switch.center(),
-                        if selected.is_some() {
-                            "切换版本  ›"
-                        } else {
-                            "导入游戏  ›"
-                        },
-                        14.,
-                        Color32::WHITE,
-                    );
-                    if b.clicked() {
+                    let switch_label = if selected.is_some() {
+                        format!("切换版本  {}", ph::CARET_DOWN)
+                    } else {
+                        format!("导入游戏  {}", ph::CARET_RIGHT)
+                    };
+                    glyph(ui, switch.center(), &switch_label, 14., Color32::WHITE);
+                    if let Some(game) = &selected {
+                        let rect = Rect::from_min_size(switch.right_top() + vec2(10., 0.), vec2(78., 44.));
+                        let manage = hit(ui, rect, "manage");
+                        p.rect_filled(rect, 12., Color32::from_black_alpha(if manage.hovered() { 155 } else { 104 }));
+                        p.rect_stroke(rect, 12., Stroke::new(1., Color32::from_white_alpha(95)), StrokeKind::Inside);
+                        glyph(ui, rect.center(), &format!("{}  管理", ph::GEAR_SIX), 14., Color32::WHITE);
+                        if manage.on_hover_text("模组、存档与版本设置").clicked() {
+                            app.instances.tab = 0;
+                            app.go(Page::Instance(game.id.clone()));
+                        }
+                    }
+                    if b.clicked() && !pending {
                         if running {
                             let game = selected.clone();
                             app.confirm = Some((
@@ -360,37 +509,53 @@ pub(super) fn home_page(app: &mut App, ui: &mut Ui) {
                             home::launch_or_kill(app, selected.as_ref());
                         }
                     }
-                    if s.clicked() {
-                        app.go(Page::Instances);
+                    if let Some(game) = selected.as_ref() {
+                        version_picker(app, &s, &game.id);
+                    } else if s.clicked() {
+                        instances::open_library(app, instances::LibraryPage::Folders);
                     }
                     ui.add_space(17.);
                     let (quick, _) = ui.allocate_exact_size(vec2(width, 80.), Sense::hover());
                     let cards = [
                         (ph::PACKAGE, "整合包", "浏览与安装", 0x5866df),
-                        (ph::GAME_CONTROLLER, "游戏内 HUD", "布局与生存工具", 0x168477),
-                        (ph::SPARKLE, "AI 控制", "配置本地 MCP", 0xad52b4),
+                        (ph::GAME_CONTROLLER, "游戏 HUD", "调整布局", 0x168477),
+                        (ph::SPARKLE, "AI 控制", "本地 MCP", 0xad52b4),
+                        (ph::USERS, "陶瓦联机", "创建或加入", 0xbf6a20),
                     ];
-                    let w = (width - 28.) / 3.;
+                    let w = (width - 36.) / 4.;
                     for (i, (icon, name, detail, rgb)) in cards.into_iter().enumerate() {
-                        let r = Rect::from_min_size(quick.min + vec2((w + 14.) * i as f32, 0.), vec2(w, 80.));
+                        let r = Rect::from_min_size(quick.min + vec2((w + 12.) * i as f32, 0.), vec2(w, 80.));
                         let b = hit(ui, r, ("quick", i));
-                        let f = ui.ctx().animate_bool_with_time(b.id, b.hovered(), 0.12);
+                        let f = hover(ui, &b, reduced);
+                        let lift = if reduced {
+                            0.
+                        } else if b.is_pointer_button_down_on() {
+                            1.5
+                        } else {
+                            -4. * f
+                        };
+                        let r = r.translate(vec2(0., lift));
                         let color = Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
                         let color = if t.dark { mix(color, Color32::WHITE, 0.38) } else { color };
                         let p = ui.painter();
                         p.rect_filled(r, 14., mix(t.panel, color, f * 0.045));
                         p.rect_stroke(r, 14., Stroke::new(1., mix(t.border, color, f * 0.68)), StrokeKind::Inside);
-                        let tile = Rect::from_center_size(r.left_center() + vec2(35., 0.), Vec2::splat(40.));
+                        let tile = Rect::from_center_size(r.left_center() + vec2(30., 0.), Vec2::splat(36.));
                         p.rect_filled(tile, 12., mix(t.panel, color, 0.12));
                         glyph(ui, tile.center(), icon, 23., color);
-                        let labels = r.with_min_x(r.left() + 68.).with_max_x(r.right() - 28.);
+                        let labels = r.with_min_x(r.left() + 56.).with_max_x(r.right() - 12.);
                         text(ui, labels.translate(vec2(0., -11.)), name, 15.5, t.text);
                         text(ui, labels.translate(vec2(0., 11.)), detail, 12., t.weak);
-                        glyph(ui, r.right_center() - vec2(18. - f * 2., 0.), ph::CARET_RIGHT, 14., t.weak);
+                        if w > 176. {
+                            glyph(ui, r.right_center() - vec2(16. - f * 2., 0.), ph::CARET_RIGHT, 14., t.weak);
+                        }
                         if b.clicked() {
                             if i == 0 {
                                 app.download.tab = 2;
                                 app.go(Page::Download);
+                            } else if i == 3 {
+                                app.net.show_terra = true;
+                                app.go(Page::Network);
                             } else {
                                 app.more.beta.show_agent = i == 2;
                                 app.open_more(more::Sub::Beta);
@@ -435,7 +600,7 @@ pub(super) fn home_page(app: &mut App, ui: &mut Ui) {
                         );
                         glyph(ui, panel.right_center() - vec2(53., 0.), "去迁移  ›", 14., t.accent);
                         if b.clicked() {
-                            app.go(Page::Instances);
+                            instances::open_library(app, instances::LibraryPage::Folders);
                         }
                     }
                     for (n, i) in shown.iter().enumerate() {
@@ -448,9 +613,8 @@ pub(super) fn home_page(app: &mut App, ui: &mut Ui) {
                         if n > 0 {
                             p.hline(row.left() + 18.0..=row.right() - 18., row.top(), Stroke::new(1., t.border));
                         }
-                        if select.hovered() {
-                            p.rect_filled(row.shrink(4.), 10., t.hover);
-                        }
+                        let over = hover(ui, &select, reduced);
+                        p.rect_filled(row.shrink(4.), 10., mix(t.panel, t.hover, over));
                         let (icon, c) = loader_icon(&i.loader);
                         let tile = Rect::from_center_size(row.left_center() + vec2(36., 0.), Vec2::splat(36.));
                         p.rect_filled(tile, 10., mix(t.panel, c, 0.17));

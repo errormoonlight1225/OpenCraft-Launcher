@@ -495,7 +495,7 @@ fn content(app: &mut App, ui: &mut Ui, kind: &'static str) {
         });
     });
     if open_import {
-        app.go(super::Page::Instances);
+        super::instances::open_library(app, super::instances::LibraryPage::Pack);
     }
 }
 

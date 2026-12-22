@@ -11,7 +11,7 @@ mod terracotta;
 
 #[derive(Default)]
 pub struct State {
-    show_terra: bool,
+    pub(super) show_terra: bool,
     terra: terracotta::Panel,
     chat: String,
     room_chat: String,
@@ -31,6 +31,12 @@ pub struct State {
     mc_account: String,
     auth: Async<()>,
     logout: Async<()>,
+}
+
+impl State {
+    pub(super) fn shutdown(&self) {
+        self.terra.close();
+    }
 }
 
 const TERMS: &str = include_str!("../../docs/OPENCRAFT_NETWORK_TERMS.md");

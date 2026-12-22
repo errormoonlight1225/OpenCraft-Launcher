@@ -306,7 +306,10 @@ fn appearance(app: &mut App, ui: &mut Ui) {
                 ui.label(RichText::new("自定义主题：在主题文件夹里放一个含 theme.json 的文件夹（与 Prism Launcher 的格式相同）。猫猫包：放图片，或含 catpack.json 的文件夹。").small().color(t.weak));
             });
         }
-        section(ui, &t, "颜色", |ui| {
+        section(ui, &t, "外观与动效", |ui| {
+            if t.layout == Layout::OpenCraft {
+                ui.checkbox(&mut c.reduce_motion, "减少动态效果").on_hover_text("关闭页面滑动、按钮浮动和版本切换动画");
+            }
             if !prism_ui {
                 form_row(ui, "外观", |ui| {
                     for (k, l) in [("light", "浅色"), ("dark", "深色"), ("auto", "跟随系统")] {

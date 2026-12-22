@@ -12,6 +12,7 @@ mod dashboard;
 
 #[derive(Default)]
 pub struct State {
+    pub(super) version_search: String,
     pub list: Vec<Instance>,
     job: Async<Vec<Instance>>,
     last: f64,

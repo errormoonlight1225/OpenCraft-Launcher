@@ -25,7 +25,7 @@ use std::collections::HashMap;
 use theme::{mix, Layout, Theme};
 use widgets::*;
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Hash)]
 pub enum Page {
     Home,
     Download,
@@ -126,6 +126,11 @@ pub struct App {
 }
 
 static APP_CTX: std::sync::OnceLock<egui::Context> = std::sync::OnceLock::new();
+
+fn launch_pending(id: &str) -> bool {
+    let title = format!("启动 {id}");
+    tasks::list().iter().any(|t| t.title == title && !t.state().done)
+}
 
 /// Start launching an instance (callable from anywhere, including plugins).
 pub fn launch_instance(id: &str, server: Option<String>) {
@@ -260,6 +265,9 @@ impl App {
         } else {
             p
         };
+        if p == Page::Instances {
+            self.instances.section = instances::LibraryPage::Games;
+        }
         if p != self.page {
             if p == Page::Home {
                 self.history.clear();
@@ -390,6 +398,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.net.shutdown();
         config::flush();
         core::selfupdate::install_on_exit();
     }

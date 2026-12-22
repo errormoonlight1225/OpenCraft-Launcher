@@ -24,6 +24,7 @@ pub struct Config {
     pub mode: String,
     pub accent: Option<String>,
     pub native_titlebar: bool,
+    pub reduce_motion: bool,
     pub game_dir: String,
     /// Game folders added by the user (see core::gamedirs).
     pub game_dirs: Vec<GameDir>,
@@ -278,6 +279,7 @@ impl Default for Config {
             mode: "light".into(),
             accent: None,
             native_titlebar: false,
+            reduce_motion: false,
             game_dir: String::new(),
             game_dirs: Vec::new(),
             java_path: String::new(),

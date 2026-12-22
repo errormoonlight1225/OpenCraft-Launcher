@@ -6,8 +6,17 @@ use crate::core::{self, instances, launch, sync, tasks, ToastKind};
 use egui::{RichText, Ui, Vec2};
 use egui_phosphor::regular as ph;
 
+#[derive(Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(super) enum LibraryPage {
+    #[default]
+    Games,
+    Pack,
+    Folders,
+}
+
 #[derive(Default)]
 pub struct State {
+    pub(super) section: LibraryPage,
     pub tab: usize,
     pub group_edit: Option<(String, String)>,
     filter: String,
@@ -24,121 +33,221 @@ pub struct State {
 }
 
 pub(super) fn handle_pack_drop(app: &mut App, ctx: &egui::Context) {
-    let pack = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).find(|p| {
-        p.extension().is_some_and(|e| e.eq_ignore_ascii_case("mrpack") || e.eq_ignore_ascii_case("zip")) && p.is_file()
-    }));
+    let pack = ctx.input(|i| {
+        i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).find(|p| {
+            p.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("mrpack") || e.eq_ignore_ascii_case("zip"))
+                && p.is_file()
+        })
+    });
     if let Some(path) = pack {
         app.instances.import_path = path.display().to_string();
         app.instances.import_name.clear();
-        if app.page != Page::Instances {
-            app.go(Page::Instances);
-        }
+        open_library(app, LibraryPage::Pack);
     }
+}
+
+pub(super) fn open_library(app: &mut App, section: LibraryPage) {
+    app.go(Page::Instances);
+    app.instances.section = section;
 }
 
 pub fn show_list(app: &mut App, ui: &mut Ui) {
     let t = app.theme.clone();
     app.home.tick(app.frame_time);
-    let list = app.home.list.clone();
-    let sel = app.home.selected_instance().map(|i| i.id);
-    super::scroll_page(ui, "inst-list", |ui| {
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut app.instances.filter).hint_text(format!("{}  筛选", ph::MAGNIFYING_GLASS)).desired_width(200.0));
-            if ui.button(format!("{}  安装新版本", ph::PLUS)).clicked() {
-                app.download.tab = 0;
-                app.go(Page::Download);
-            }
-            if ui.button(format!("{}  打开 versions 文件夹", ph::FOLDER)).clicked() {
-                core::paths::open_path(&core::paths::versions());
-            }
-            if ui.button(format!("{}  刷新", ph::ARROWS_CLOCKWISE)).clicked() {
-                app.home.dirty = true;
+    let tabs = [(ph::STACK, "我的游戏"), (ph::PACKAGE, "导入整合包"), (ph::FOLDER, "游戏目录与迁移")];
+    let sections = [LibraryPage::Games, LibraryPage::Pack, LibraryPage::Folders];
+    let mut tab = sections.iter().position(|s| *s == app.instances.section).unwrap_or(0);
+    let mut body = |ui: &mut Ui, i: usize| {
+        app.instances.section = sections[i];
+        super::scroll_page(ui, ("inst-list", i), |ui| match sections[i] {
+            LibraryPage::Games => games(app, ui),
+            LibraryPage::Pack => import_panel(app, ui),
+            LibraryPage::Folders => card(ui, &t, |ui| gamedir_bar(app, ui)),
+        });
+    };
+    if t.layout == super::theme::Layout::OpenCraft {
+        super::opencraft::tabs(ui, &t, "library", &tabs, &mut tab, body);
+    } else {
+        ui.horizontal_wrapped(|ui| {
+            for (i, (icon, label)) in tabs.iter().enumerate() {
+                ui.selectable_value(&mut tab, i, format!("{icon}  {label}"));
             }
         });
-        card(ui, &t, |ui| gamedir_bar(app, ui));
-        section(ui, &t, "导入整合包", |ui| {
-            ui.label(weak(&t, "拖入 .mrpack 或 CurseForge、MultiMC、Prism 的 .zip 文件。仅安装可信来源的整合包。"));
-            let st = &mut app.instances;
-            if st.import_picker.poll() {
-                if let Some(Ok(Some(path))) = st.import_picker.value.take() {
-                    st.import_path = path;
-                    st.import_name.clear();
-                }
+        body(ui, tab);
+    }
+}
+
+fn import_panel(app: &mut App, ui: &mut Ui) {
+    let t = app.theme.clone();
+    section(ui, &t, "导入整合包", |ui| {
+        ui.label(weak(
+            &t,
+            "拖入 .mrpack 或 CurseForge、MultiMC、Prism 的 .zip 文件。仅安装可信来源的整合包。",
+        ));
+        let st = &mut app.instances;
+        if st.import_picker.poll() {
+            if let Some(Ok(Some(path))) = st.import_picker.value.take() {
+                st.import_path = path;
+                st.import_name.clear();
             }
-            ui.horizontal_wrapped(|ui| {
-                let width = (ui.available_width() - 340.).max(180.);
-                ui.add(egui::TextEdit::singleline(&mut st.import_path).hint_text("整合包文件路径").desired_width(width));
-                if ui.add_enabled(!st.import_picker.busy, egui::Button::new("浏览…")).clicked() {
-                    st.import_picker.start(|| {
-                        let picked = pollster::block_on(rfd::AsyncFileDialog::new()
+        }
+        ui.horizontal_wrapped(|ui| {
+            let width = (ui.available_width() - 340.).max(180.);
+            ui.add(
+                egui::TextEdit::singleline(&mut st.import_path)
+                    .hint_text("整合包文件路径")
+                    .desired_width(width),
+            );
+            if ui.add_enabled(!st.import_picker.busy, egui::Button::new("浏览…")).clicked() {
+                st.import_picker.start(|| {
+                    let picked = pollster::block_on(
+                        rfd::AsyncFileDialog::new()
                             .set_title("选择整合包")
                             .add_filter("Minecraft 整合包", &["mrpack", "zip"])
-                            .pick_file());
-                        Ok(picked.map(|h| h.path().display().to_string()))
-                    });
-                }
-                ui.add(egui::TextEdit::singleline(&mut st.import_name).hint_text("新实例名称（可选）").desired_width(160.));
-                if primary(ui, &t, "导入").clicked() {
-                    let path = std::path::PathBuf::from(st.import_path.trim().trim_matches('"'));
-                    import_pack(path, st.import_name.clone());
-                }
-            });
-            if !core::curseforge::available() && app.instances.import_path.to_lowercase().ends_with(".zip") {
-                ui.label(weak(&t, "如需从 CurseForge 下载清单文件，请配置 OCL_CURSEFORGE_API_KEY。"));
+                            .pick_file(),
+                    );
+                    Ok(picked.map(|h| h.path().display().to_string()))
+                });
+            }
+            ui.add(
+                egui::TextEdit::singleline(&mut st.import_name)
+                    .hint_text("新实例名称（可选）")
+                    .desired_width(160.),
+            );
+            if primary(ui, &t, "导入").clicked() {
+                let path = std::path::PathBuf::from(st.import_path.trim().trim_matches('"'));
+                import_pack(path, st.import_name.clone());
             }
         });
-        if list.is_empty() {
-            empty_state(ui, &t, ph::CUBE, "游戏目录中还没有任何版本");
-        }
-        let f = app.instances.filter.to_lowercase();
-        for i in list.iter().filter(|i| f.is_empty() || i.id.to_lowercase().contains(&f)) {
-            let on = sel.as_deref() == Some(&i.id);
-            let action = card(ui, &t, |ui| {
-                ui.horizontal(|ui| {
-                    instance_tile(ui, &i.loader, 40.0);
-                    ui.vertical(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(&i.id).strong().size(15.0));
-                            if on {
-                                tag(ui, t.accent, "当前");
-                            }
-                            if !i.settings.group.is_empty() {
-                                tag(ui, t.weak, &i.settings.group);
-                            }
-                        });
-                        ui.label(weak(&t, format!("{} · 游玩 {} · 上次 {}", i.display_loader(), human_duration(i.settings.play_time), human_ago(i.settings.last_played))));
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let mut a = 0;
-                        if ui.button(ph::GEAR_SIX).on_hover_text("设置").clicked() {
-                            a = 2;
-                        }
-                        if ui.button(ph::FOLDER).on_hover_text("文件夹").clicked() {
-                            core::paths::open_path(&i.game_dir());
-                        }
-                        if ui.button(ph::PLAY).on_hover_text("启动").clicked() {
-                            a = 3;
-                        }
-                        if !on && ui.button("选择").clicked() {
-                            a = 1;
-                        }
-                        a
-                    })
-                    .inner
-                })
-                .inner
-            });
-            match action {
-                1 => super::home::select_instance(&i.id),
-                2 => app.go(Page::Instance(i.id.clone())),
-                3 => {
-                    super::home::select_instance(&i.id);
-                    launch_instance(&i.id, None);
-                }
-                _ => {}
-            }
+        if !core::curseforge::available() && app.instances.import_path.to_lowercase().ends_with(".zip") {
+            ui.label(weak(&t, "如需从 CurseForge 下载清单文件，请配置 OCL_CURSEFORGE_API_KEY。"));
         }
     });
+}
+
+fn games(app: &mut App, ui: &mut Ui) {
+    let t = app.theme.clone();
+    let list = app.home.list.clone();
+    let selected = app.home.selected_instance().map(|i| i.id);
+    ui.horizontal_wrapped(|ui| {
+        if primary(ui, &t, format!("{}  安装新版本", ph::PLUS)).clicked() {
+            app.download.tab = 0;
+            app.go(Page::Download);
+        }
+        ui.add(
+            egui::TextEdit::singleline(&mut app.instances.filter)
+                .hint_text(format!("{}  名称、版本或加载器", ph::MAGNIFYING_GLASS))
+                .desired_width(197.0),
+        );
+        if !app.instances.filter.is_empty() && ui.button("清除").clicked() {
+            app.instances.filter.clear();
+        }
+        if ui.button(ph::ARROWS_CLOCKWISE).on_hover_text("刷新游戏库").clicked() {
+            app.home.dirty = true;
+        }
+        if ui
+            .button(format!("{}  打开目录", ph::FOLDER_OPEN))
+            .on_hover_text("打开 versions 文件夹")
+            .clicked()
+        {
+            core::paths::open_path(&core::paths::versions());
+        }
+    });
+    let query = app.instances.filter.trim().to_lowercase();
+    let mut found = false;
+    for i in &list {
+        if !query.is_empty() && !format!("{} {}", i.id, i.display_loader()).to_lowercase().contains(&query) {
+            continue;
+        }
+        found = true;
+        let current = selected.as_deref() == Some(&i.id);
+        let mut select = false;
+        let mut edit = false;
+        let mut launch = false;
+        card(ui, &t, |ui| {
+            ui.horizontal(|ui| {
+                instance_tile(ui, &i.loader, 40.0);
+                let width = (ui.available_width() - 270.).max(100.);
+                let label = ui
+                    .allocate_ui_with_layout(Vec2::new(width, 46.), egui::Layout::top_down(egui::Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing.y = 4.;
+                        let title = if i.settings.group.is_empty() {
+                            i.id.clone()
+                        } else {
+                            format!("{}  ·  {}", i.id, i.settings.group)
+                        };
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(title)
+                                    .strong()
+                                    .size(15.)
+                                    .color(if current { t.accent } else { t.text }),
+                            )
+                            .truncate(),
+                        );
+                        let detail = format!(
+                            "{}  ·  游玩 {}  ·  上次 {}",
+                            i.display_loader(),
+                            human_duration(i.settings.play_time),
+                            human_ago(i.settings.last_played)
+                        );
+                        ui.add(egui::Label::new(weak(&t, detail)).truncate());
+                    })
+                    .response
+                    .interact(egui::Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                edit = label.on_hover_text(format!("管理 {}", i.id)).clicked();
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if super::home::running_of(&i.id).is_some() {
+                        tag(ui, t.success, "运行中");
+                    } else if super::launch_pending(&i.id) {
+                        spinner_label(ui, "启动中");
+                    } else {
+                        launch = primary(ui, &t, format!("{} 启动", ph::PLAY)).clicked();
+                    }
+                    edit |= ui.button("管理").on_hover_text("模组、存档与版本设置").clicked();
+                    if ui.button(ph::FOLDER).on_hover_text("打开游戏文件夹").clicked() {
+                        core::paths::open_path(&i.game_dir());
+                    }
+                    if current {
+                        tag(ui, t.accent, "当前");
+                    } else {
+                        select = ui.button("选用").on_hover_text("设为首页使用的版本").clicked();
+                    }
+                });
+            });
+        });
+        if select || launch {
+            super::home::select_instance(&i.id);
+        }
+        if launch {
+            if core::accounts::list().is_empty() {
+                core::toast("请先添加一个账户", ToastKind::Warn);
+                app.go(Page::Accounts);
+            } else if super::home::running_of(&i.id).is_none() && !super::launch_pending(&i.id) {
+                launch_instance(&i.id, None);
+            }
+        } else if edit {
+            app.instances.tab = 0;
+            app.go(Page::Instance(i.id.clone()));
+        }
+    }
+    if !found {
+        if list.is_empty() {
+            empty_state(ui, &t, ph::CUBE, "还没有游戏版本，可以安装或导入已有游戏");
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("从 HMCL / PCL CE 迁移").clicked() {
+                    app.instances.section = LibraryPage::Folders;
+                }
+                if ui.button("导入整合包").clicked() {
+                    app.instances.section = LibraryPage::Pack;
+                }
+            });
+        } else {
+            empty_state(ui, &t, ph::MAGNIFYING_GLASS, "没有匹配的版本");
+        }
+    }
 }
 
 pub fn add_gamedir(app: &mut App, p: &std::path::Path) {

@@ -21,7 +21,7 @@ Windows · macOS 10.12+ · Linux　|　x64 · arm64
 
 **五种界面布局**
 
-新安装默认使用 OpenCraft。左侧进入游戏库、下载中心和多人联机，左下角切换账户。首页可直接启动和切换游戏，也可以进入整合包、游戏内 HUD 和 AI 控制。顶栏可切换深浅色和查看更新。已有用户保留原来的布局，可在「设置 → 个性化 → 界面布局」选择 OpenCraft。
+新安装默认使用 OpenCraft。左侧进入游戏库、下载中心和多人联机，左下角切换账户。首页点击「切换版本」可以搜索并选用版本，点击「管理」可以打开模组、存档与版本设置。首页也能进入整合包、游戏 HUD、AI 控制和陶瓦联机。可以在「设置 → 个性化」勾选「减少动态效果」。顶栏可切换深浅色和查看更新。已有用户保留原来的布局，可在「设置 → 个性化 → 界面布局」选择 OpenCraft。
 
 ![OpenCraft 深色模式](docs/screenshots/opencraft-dark.png)
 
@@ -47,14 +47,14 @@ Prism 布局有自己的「用户界面」设置，和 Prism Launcher 一样分�
 
 **从 PCL CE / HMCL 迁移**
 
-在「游戏库」「版本选择」或「设置 → 游戏文件夹」找到「从 PCL CE / HMCL 迁移」。退出正在运行的游戏，选择可信的原启动器目录或 `.minecraft`，预览文件数、占用空间和跳过列表，再点「复制并导入」。Linux 上可输入已挂载的 Windows 目录路径。每次会在 OpenCraft 数据目录的 `imports` 下新建一个独立副本并切换到它。多个自定义游戏目录请逐个选择。如希望直接共用原文件，可使用「添加文件夹」。
+在「游戏库 → 游戏目录与迁移」「版本选择 → 游戏目录与迁移」或「设置 → 游戏文件夹」找到「从 PCL CE / HMCL 迁移」。退出正在运行的游戏，选择可信的原启动器目录或 `.minecraft`，预览文件数、占用空间和跳过列表，再点「复制并导入」。Linux 上可输入已挂载的 Windows 目录路径。每次会在 OpenCraft 数据目录的 `imports` 下新建一个独立副本并切换到它。多个自定义游戏目录请逐个选择。如希望直接共用原文件，可使用「添加文件夹」。
 
 - 可复制版本、依赖库、资源、公共和隔离存档、模组与配置、资源包、光影、截图、服务器列表和游戏选项。按目录内容识别隔离，转换部分 PCL 的 `PCL/Setup.ini` 与 HMCL 的 `hmclversion.cfg` 设置。
 - 跳过已知登录文件、私钥、符号链接、日志和不兼容的启动器配置。正版账号需重新登录。不会同步原启动器的全局界面、Java 路径、启动脚本或账号状态。第三方模组配置可能含私人信息，跨系统模组可能要换成对应系统的版本。
 
 **整合包和下载源**
 
-- 进入「游戏库」点击「浏览…」，或把文件拖到首页、游戏库或下载中心。确认名称后点「导入」。支持 Modrinth `.mrpack`、CurseForge 清单 ZIP 和带 `mmc-pack.json` 的单个 MultiMC / Prism 实例 ZIP。可识别原版、Fabric、Quilt、Forge、NeoForge 和常见游戏内容目录。只安装可信来源的文件。自定义组件、多加载器组合和启动器脚本不支持，存档迁移请用上面的迁移工具。
+- 进入「游戏库 → 导入整合包」点击「浏览…」，或把文件拖到首页、游戏库或下载中心。确认名称后点「导入」。支持 Modrinth `.mrpack`、CurseForge 清单 ZIP 和带 `mmc-pack.json` 的单个 MultiMC / Prism 实例 ZIP。可识别原版、Fabric、Quilt、Forge、NeoForge 和常见游戏内容目录。只安装可信来源的文件。自定义组件、多加载器组合和启动器脚本不支持，存档迁移请用上面的迁移工具。
 - 进入实例的「导出与高级」导出本地 `.mrpack`，文件保存在启动器数据目录的 `exports` 下。用于个人迁移版本、加载器和模组文件，收录 `mods/*.jar`、`resourcepacks/*.zip` 和 `shaderpacks/*.zip`，不含配置、账户或存档。共享目录会收录该目录里的文件。对外分享前请检查分发许可。
 - 命令行也可用 `--import-pack "整合包.zip" --name "新实例"` 或 `--export-pack "实例名"`。
 - 下载中心可切换 Modrinth 和 CurseForge。未设置密钥时可以跳转官网搜索。使用 CurseForge 内置搜索、安装或下载清单中的必需文件前，需在本机配置环境变量 `OCL_CURSEFORGE_API_KEY` 并重启。可在 [CurseForge 开发者控制台](https://console.curseforge.com/) 申请密钥，勿将密钥发给他人。受分发限制的文件不会自动下载。
@@ -90,8 +90,8 @@ Prism 布局有自己的「用户界面」设置，和 Prism Launcher 一样分�
 - 与 OpenCraft 联机独立，可切换中英文，无需登录 OpenCraft。点击「启动陶瓦联机」后，Windows / Linux x64 和 arm64 首次从 GitHub 下载并校验[官方 v0.4.2](https://github.com/burningtnt/Terracotta/releases/tag/v0.4.2)。独立程序也可能打开本地浏览器页面。macOS 请先安装并运行官方同版本服务，再点「连接本机陶瓦」。
 - 房主在单人游戏按 Esc → 对局域网开放，然后点「查找世界并创建」。陶瓦自动选择检测到的第一个世界。把生成的 `U/XXXX-XXXX-XXXX-XXXX` 邀请码私发给朋友。
 - 加入者可以粘贴整条邀请消息，连接成功后复制本机地址，在 Minecraft 多人游戏 → 直接连接中使用。仅支持当前 Scaffolding 邀请码，不支持旧 PCL2CE、TerracottaLegacy 或 OpenCraft 原生房间号。
-- 陶瓦可能使用第三方网络节点。切换页面或关闭启动器不会自动退出房间，请主动关闭房间或退出。陶瓦独立进程可继续运行。
-- **English** — Multiplayer → Terracotta → English. Start the service, open a world to LAN and host, or paste a U/ invite and copy the local address into Direct Connection. Leave the room before quitting.
+- 陶瓦可能使用第三方网络节点。切换页面会保留联机。「退出房间」只结束本次联机。Windows / Linux 的「停止陶瓦」会关闭 OpenCraft 专用服务，关闭启动器时也会回收本次启动的陶瓦。已在运行的外部服务可以断开连接，macOS 的系统服务由系统管理。
+- **English** — Multiplayer → Terracotta → English. Start the service, open a world to LAN and host, or paste a U/ invite and copy the local address into Direct Connection. Leave keeps the service running. Stop Terracotta ends the private service on Windows and Linux. Quitting OpenCraft also stops the process it launched. Disconnect leaves an external service running.
 
 **OC 远程服务**（设置 → 远程服务）
 
